@@ -19,10 +19,12 @@ import {
   Printer,
   MessageCircle,
   CreditCard,
+  User as UserIcon,
+  HelpCircle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { orderService } from '@/lib/services/orderService';
-import { formatCurrencyAmount } from '@/lib/currency';
+import { formatCurrencyAmount, type CurrencyCode } from '@/lib/currency';
 
 interface Order {
   id: string;
@@ -70,6 +72,12 @@ interface StatusHistory {
 }
 
 const AUTO_PROVIDERS = new Set(['paychangu', 'onekhusa']);
+const SUPPORTED_CURRENCIES = new Set<CurrencyCode>(['MWK', 'USD', 'ZAR', 'GBP', 'EUR']);
+
+function normalizeCurrencyCode(raw: string | null | undefined): CurrencyCode {
+  const upper = String(raw || 'MWK').trim().toUpperCase() as CurrencyCode;
+  return SUPPORTED_CURRENCIES.has(upper) ? upper : 'MWK';
+}
 
 const statusConfig: Record<
   string,
@@ -130,7 +138,6 @@ export default function OrderDetailPage() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
-  // Two-step inline cancel confirmation (replaces window.confirm)
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -259,14 +266,14 @@ export default function OrderDetailPage() {
             href="/account/orders"
             className="mt-3 sm:mt-4 inline-block text-[var(--primary)] hover:text-[var(--primary-hover)] text-sm"
           >
-            ← Back to Orders
+            &lt;- Back to Orders
           </Link>
         </div>
       </div>
     );
   }
 
-  const displayCurrency = order.currency || 'MWK';
+  const displayCurrency = normalizeCurrencyCode(order.currency);
   const currentStatus = statusConfig[order.status] || statusConfig.pending;
   const CurrentIcon = currentStatus.icon;
   const showConfirmButton = order.status === 'delivered' && !order.delivered_at;
@@ -492,7 +499,7 @@ export default function OrderDetailPage() {
           </h3>
           <div className="space-y-2.5 text-xs sm:text-sm">
             <div className="flex gap-2">
-              <User size={14} className="text-[var(--foreground-muted)] mt-0.5 shrink-0" />
+              <UserIcon size={14} className="text-[var(--foreground-muted)] mt-0.5 shrink-0" />
               <div>
                 <p className="text-[var(--foreground)]">{order.customer_name}</p>
                 <p className="text-xs text-[var(--foreground-muted)] break-all">
@@ -559,10 +566,10 @@ export default function OrderDetailPage() {
                 <p className="text-xs text-[var(--foreground-muted)]">Qty: {item.quantity}</p>
               </div>
               <div className="text-right shrink-0">
-                <p className="font-semibold text-[var(--foreground)] text-xs sm:text-sm">
+                <p className="font-semibold text-[var(--foreground)] text-xs sm:text-sm tabular-nums">
                   {formatCurrencyAmount(item.total_price, displayCurrency)}
                 </p>
-                <p className="text-xs text-[var(--foreground-muted)]">
+                <p className="text-xs text-[var(--foreground-muted)] tabular-nums">
                   {formatCurrencyAmount(item.unit_price, displayCurrency)} each
                 </p>
               </div>
@@ -572,23 +579,25 @@ export default function OrderDetailPage() {
             <div className="space-y-1.5 max-w-xs ml-auto text-xs sm:text-sm">
               <div className="flex justify-between">
                 <span className="text-[var(--foreground-muted)]">Subtotal</span>
-                <span className="text-[var(--foreground)]">
+                <span className="text-[var(--foreground)] tabular-nums">
                   {formatCurrencyAmount(order.subtotal || order.total_amount, displayCurrency)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[var(--foreground-muted)]">Delivery Fee</span>
-                <span className="text-[var(--foreground)]">{deliveryFeeDisplay}</span>
+                <span className="text-[var(--foreground)] tabular-nums">{deliveryFeeDisplay}</span>
               </div>
               {order.discount_amount > 0 && (
                 <div className="flex justify-between text-green-600 dark:text-green-400">
                   <span>Discount</span>
-                  <span>- {formatCurrencyAmount(order.discount_amount, displayCurrency)}</span>
+                  <span className="tabular-nums">
+                    - {formatCurrencyAmount(order.discount_amount, displayCurrency)}
+                  </span>
                 </div>
               )}
               <div className="border-t border-[var(--border)] pt-2 flex justify-between font-bold">
                 <span className="text-[var(--foreground)] text-sm sm:text-base">Total</span>
-                <span className="text-[var(--primary)] text-base sm:text-lg">
+                <span className="text-[var(--primary)] text-base sm:text-lg tabular-nums">
                   {formatCurrencyAmount(order.total_amount, displayCurrency)}
                 </span>
               </div>
@@ -742,46 +751,5 @@ export default function OrderDetailPage() {
         </div>
       )}
     </div>
-  );
-}
-
-function User(props: any) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
-    </svg>
-  );
-}
-
-function HelpCircle(props: any) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
   );
 }
