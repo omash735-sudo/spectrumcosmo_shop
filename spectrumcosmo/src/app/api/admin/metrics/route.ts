@@ -1,9 +1,11 @@
 // app/api/admin/metrics/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb, queryAsArray } from '@/lib/db';
 import { exec } from 'child_process';
 import { promisify } from 'util';
+
+export const dynamic = 'force-dynamic';
 
 const execAsync = promisify(exec);
 
@@ -37,9 +39,11 @@ interface DatabaseMetrics {
 
 async function getSystemMetrics(): Promise<SystemMetrics> {
   try {
-    let cpuUsage = 25; // default fallback
+    let cpuUsage = 25;
     try {
-      const { stdout: cpuOut } = await execAsync(`top -bn1 | grep "Cpu(s)" | awk '{print $2}' | cut -d'%' -f1`);
+      const { stdout: cpuOut } = await execAsync(
+        `top -bn1 | grep "Cpu(s)" | awk '{print $2}' | cut -d'%' -f1`
+      );
       if (cpuOut) cpuUsage = parseFloat(cpuOut);
     } catch {
       // fallback to reasonable default
@@ -47,7 +51,9 @@ async function getSystemMetrics(): Promise<SystemMetrics> {
 
     let memoryUsage = 40;
     try {
-      const { stdout: memOut } = await execAsync(`free | grep Mem | awk '{print ($3/$2) * 100}'`);
+      const { stdout: memOut } = await execAsync(
+        `free | grep Mem | awk '{print ($3/$2) * 100}'`
+      );
       if (memOut) memoryUsage = parseFloat(memOut);
     } catch {
       // fallback
@@ -63,11 +69,10 @@ async function getDatabaseMetrics(): Promise<DatabaseMetrics> {
   try {
     const sql = getDb();
 
-    // Use queryAsArray to get a proper array
     const poolStats = await queryAsArray<DatabasePoolStats>`
       SELECT COUNT(*) as connections FROM pg_stat_activity
     `;
-    const connections = parseInt(poolStats[0]?.connections || '0');
+    const connections = parseInt(poolStats[0]?.connections || '0', 10);
 
     const start = Date.now();
     await sql`SELECT 1`;
@@ -100,15 +105,15 @@ async function getAPIResponseTime(): Promise<number> {
 async function getErrorRate(): Promise<number> {
   try {
     const result = await queryAsArray<ApiLogErrorCount>`
-      SELECT 
+      SELECT
         COUNT(CASE WHEN status >= 400 THEN 1 END) as errors,
         COUNT(*) as total
       FROM api_logs
       WHERE started_at >= NOW() - INTERVAL '1 hour'
     `;
-    const errors = parseInt(result[0]?.errors || '0');
-    const total = parseInt(result[0]?.total || '1');
-    return (errors / total) * 100;
+    const errors = parseInt(result[0]?.errors || '0', 10);
+    const total = parseInt(result[0]?.total || '1', 10);
+    return total > 0 ? (errors / total) * 100 : 0;
   } catch {
     return 1.2;
   }
@@ -121,7 +126,7 @@ async function getFailedApiRequests(): Promise<number> {
       FROM api_logs
       WHERE status >= 400 AND started_at >= NOW() - INTERVAL '1 hour'
     `;
-    return parseInt(result[0]?.count || '0');
+    return parseInt(result[0]?.count || '0', 10);
   } catch {
     return 0;
   }
@@ -129,10 +134,11 @@ async function getFailedApiRequests(): Promise<number> {
 
 async function getUptime(): Promise<number> {
   try {
-    const { stdout } = await execAsync(`uptime | awk -F 'up ' '{print $2}' | awk -F ',' '{print $1}'`);
+    const { stdout } = await execAsync(
+      `uptime | awk -F 'up ' '{print $2}' | awk -F ',' '{print $1}'`
+    );
     if (stdout) {
-      // Mock calculation – in reality you'd compute uptime percentage from server start time
-      return 99.5; // placeholder
+      return 99.5;
     }
     return 99.8;
   } catch {
@@ -140,22 +146,25 @@ async function getUptime(): Promise<number> {
   }
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
-    const [systemMetrics, dbMetrics, apiTime, errorRate, failedRequests, uptime] = await Promise.all([
-      getSystemMetrics(),
-      getDatabaseMetrics(),
-      getAPIResponseTime(),
-      getErrorRate(),
-      getFailedApiRequests(),
-      getUptime(),
-    ]);
+    const [systemMetrics, dbMetrics, apiTime, errorRate, failedRequests, uptime] =
+      await Promise.all([
+        getSystemMetrics(),
+        getDatabaseMetrics(),
+        getAPIResponseTime(),
+        getErrorRate(),
+        getFailedApiRequests(),
+        getUptime(),
+      ]);
 
     const metrics = {
-      pageLoadSpeed: 0.8, // This should come from real frontend monitoring
+      pageLoadSpeed: 0.8,
       apiResponseTime: apiTime,
       serverResponseTime: 0.08,
       dbQuerySpeed: dbMetrics.querySpeed,
@@ -172,22 +181,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(metrics);
   } catch (err) {
     console.error('Metrics fetch error:', err);
-    // Return fallback metrics with 500 status
     return NextResponse.json(
-      {
-        pageLoadSpeed: 1.2,
-        apiResponseTime: 0.25,
-        serverResponseTime: 0.15,
-        dbQuerySpeed: 0.08,
-        cpuUsage: 45,
-        memoryUsage: 55,
-        networkLatency: 60,
-        uptime: 99.5,
-        errorRate: 1.2,
-        failedApiRequests: 3,
-        dbConnections: 5,
-        timestamp: new Date().toISOString(),
-      },
+      { error: 'Failed to fetch metrics' },
       { status: 500 }
     );
   }
