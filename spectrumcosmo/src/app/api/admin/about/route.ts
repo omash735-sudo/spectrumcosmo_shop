@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -19,14 +19,17 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const content = await req.json();
     const sql = getDb();
     await sql`
       INSERT INTO page_contents (page, content, updated_at)
-      VALUES ('about', ${content}::jsonb, NOW())
+      VALUES ('about', ${JSON.stringify(content)}::jsonb, NOW())
       ON CONFLICT (page) DO UPDATE SET content = EXCLUDED.content, updated_at = NOW()
     `;
     return NextResponse.json({ success: true });
