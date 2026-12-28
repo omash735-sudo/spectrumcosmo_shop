@@ -1,4 +1,3 @@
-// components/storefront/AddToCartButton.tsx
 'use client';
 
 import { useState } from 'react';
@@ -39,12 +38,19 @@ export default function AddToCartButton({
 
     setLoading(true);
     try {
-      addItem({
-        id: productId,
-        name: productName,
-        image_url: imageUrl,
-        priceUsd,
-      }, quantity);
+      const cartItemId = variantId ? `${productId}__${variantId}` : productId;
+
+      addItem(
+        {
+          id: cartItemId,
+          productId,
+          variantId,
+          name: productName,
+          image_url: imageUrl,
+          priceUsd,
+        } as any,
+        quantity
+      );
 
       setSuccess(true);
       if (onSuccess) onSuccess();
@@ -62,6 +68,7 @@ export default function AddToCartButton({
   if (disabled) {
     return (
       <button
+        type="button"
         disabled
         className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 rounded-lg sm:rounded-xl font-semibold text-xs sm:text-sm bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 cursor-not-allowed ${className}`}
       >
@@ -73,6 +80,7 @@ export default function AddToCartButton({
   if (success) {
     return (
       <button
+        type="button"
         disabled
         className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 rounded-lg sm:rounded-xl font-semibold text-xs sm:text-sm bg-green-500 text-white ${className}`}
       >
@@ -84,6 +92,7 @@ export default function AddToCartButton({
 
   return (
     <button
+      type="button"
       onClick={handleAddToCart}
       disabled={loading}
       className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 rounded-lg sm:rounded-xl font-semibold text-xs sm:text-sm bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white transition-all duration-200 shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
