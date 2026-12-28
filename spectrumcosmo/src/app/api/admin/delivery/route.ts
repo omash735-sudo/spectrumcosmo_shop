@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb, queryAsArray } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 interface DeliveryMethod {
   id: string;
@@ -12,20 +14,27 @@ interface DeliveryMethod {
   updated_at: Date;
 }
 
+async function requireAdminSession() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  return null;
+}
+
 // Create a new delivery method
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
+  const authError = await requireAdminSession();
   if (authError) return authError;
 
   try {
     const { name, price, logo_url } = await req.json();
 
-    // Validation
     if (!name || typeof name !== 'string' || name.trim().length === 0) {
       return NextResponse.json({ error: 'Name is required' }, { status: 400 });
     }
     const numericPrice = Number(price);
-    if (isNaN(numericPrice) || numericPrice < 0) {
+    if (price === undefined || price === null || Number.isNaN(numericPrice) || numericPrice < 0) {
       return NextResponse.json({ error: 'Valid price is required' }, { status: 400 });
     }
 
@@ -43,17 +52,20 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ delivery: newMethod }, { status: 201 });
   } catch (err) {
-    console.error('POST /api/admin/delivery-methods error:', err);
-    const message = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
+    console.error('POST /api/admin/delivery error:', err);
+    const message =
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 // Update an existing delivery method
 export async function PUT(req: NextRequest) {
-  const authError = requireAdmin(req);
+  const authError = await requireAdminSession();
   if (authError) return authError;
 
   try {
@@ -63,12 +75,17 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'ID is required' }, { status: 400 });
     }
 
+    const numericPrice = price !== undefined ? Number(price) : null;
+    if (numericPrice !== null && (Number.isNaN(numericPrice) || numericPrice < 0)) {
+      return NextResponse.json({ error: 'Valid price is required' }, { status: 400 });
+    }
+
     const sql = getDb();
     const result = await queryAsArray<DeliveryMethod>`
       UPDATE delivery_methods SET
-        name = COALESCE(${name || null}, name),
-        price = COALESCE(${price !== undefined ? Number(price) : null}, price),
-        logo_url = COALESCE(${logo_url || null}, logo_url),
+        name = COALESCE(${typeof name === 'string' && name.trim().length > 0 ? name.trim() : null}, name),
+        price = COALESCE(${numericPrice}, price),
+        logo_url = COALESCE(${logo_url ?? null}, logo_url),
         updated_at = NOW()
       WHERE id = ${id}
       RETURNING *
@@ -81,21 +98,29 @@ export async function PUT(req: NextRequest) {
 
     return NextResponse.json({ delivery: updatedMethod });
   } catch (err) {
-    console.error('PUT /api/admin/delivery-methods error:', err);
-    const message = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
+    console.error('PUT /api/admin/delivery error:', err);
+    const message =
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
 // Delete a delivery method
 export async function DELETE(req: NextRequest) {
-  const authError = requireAdmin(req);
+  const authError = await requireAdminSession();
   if (authError) return authError;
 
   try {
-    const { id } = await req.json();
+    const url = new URL(req.url);
+    let id = url.searchParams.get('id');
+    if (!id) {
+      const body = await req.json().catch(() => null);
+      id = body?.id ?? null;
+    }
 
     if (!id) {
       return NextResponse.json({ error: 'ID is required' }, { status: 400 });
@@ -113,10 +138,13 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (err) {
-    console.error('DELETE /api/admin/delivery-methods error:', err);
-    const message = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
+    console.error('DELETE /api/admin/delivery error:', err);
+    const message =
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
