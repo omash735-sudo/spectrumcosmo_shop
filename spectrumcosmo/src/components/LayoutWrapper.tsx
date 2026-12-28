@@ -21,6 +21,7 @@ const NO_NAV_PATHS = [
 ];
 
 const NO_MOBILE_HEADER_PATHS = [
+  '/',
   '/products',
   '/account',
   '/account/profile',
@@ -28,14 +29,7 @@ const NO_MOBILE_HEADER_PATHS = [
   '/account/wishlist',
 ];
 
-// Routes where the shell-level MobileSearchBar is suppressed because the
-// page already provides its own search input. Only the /products LISTING
-// renders a search field inside <main>; product detail pages under
-// /products/... do not, so this list is matched EXACTLY (see
-// `suppressMobileSearch` below), not by prefix like the other lists.
-const NO_MOBILE_SEARCH_PATHS = [
-  '/products',
-];
+const NO_MOBILE_SEARCH_PATHS = ['/products'];
 
 const APP_BOTTOM_NAV_PATHS = [
   '/',
@@ -57,26 +51,23 @@ export default function LayoutWrapper({
   const { isAppMode } = useAppMode();
   const { isNative } = usePlatform();
 
+  const normalizedPath = (pathname || '/').replace(/\/+$/, '') || '/';
+
   const matches = (path: string) => {
-    if (path === '/') return pathname === '/';
-    if (EXACT_MATCH_ONLY.includes(path)) return pathname === path;
-    return pathname?.startsWith(path);
+    if (path === '/') return normalizedPath === '/';
+    if (EXACT_MATCH_ONLY.includes(path)) return normalizedPath === path;
+    return normalizedPath.startsWith(path);
   };
 
   const isNoNavPage = NO_NAV_PATHS.some(matches);
   const showBottomNav = APP_BOTTOM_NAV_PATHS.some(matches);
   const suppressMobileHeader = NO_MOBILE_HEADER_PATHS.some(matches);
-
-  // Exact match, tolerant of a trailing slash ("/products/" === "/products").
-  const normalizedPath = (pathname || '/').replace(/\/+$/, '') || '/';
   const suppressMobileSearch = NO_MOBILE_SEARCH_PATHS.includes(normalizedPath);
 
   if (isNoNavPage) {
     return (
       <div className="min-h-screen flex flex-col bg-[var(--background)]">
-        <main className="flex-1 flex items-center justify-center">
-          {children}
-        </main>
+        <main className="flex-1 flex items-center justify-center">{children}</main>
       </div>
     );
   }
