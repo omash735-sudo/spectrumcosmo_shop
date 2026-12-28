@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryAsArray, queryOne } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 interface Category {
   id: string;
@@ -14,18 +16,26 @@ interface Category {
   product_count: number;
 }
 
+async function requireAdminSession() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  return null;
+}
+
 // GET is public (no auth required)
 export async function GET() {
   try {
     const categories = await queryAsArray<Category>`
-      SELECT 
-        c.id, 
-        c.name, 
-        c.slug, 
-        c.image_url, 
-        c.is_active, 
-        c.sort_order, 
-        c.created_at, 
+      SELECT
+        c.id,
+        c.name,
+        c.slug,
+        c.image_url,
+        c.is_active,
+        c.sort_order,
+        c.created_at,
         c.updated_at,
         COUNT(p.id)::int as product_count
       FROM categories c
@@ -43,7 +53,7 @@ export async function GET() {
 
 // POST requires admin
 export async function POST(req: NextRequest) {
-  const authError = await requireAdmin(req);
+  const authError = await requireAdminSession();
   if (authError) return authError;
 
   try {
@@ -71,7 +81,7 @@ export async function POST(req: NextRequest) {
 
 // PATCH requires admin
 export async function PATCH(req: NextRequest) {
-  const authError = await requireAdmin(req);
+  const authError = await requireAdminSession();
   if (authError) return authError;
 
   try {
@@ -84,7 +94,7 @@ export async function PATCH(req: NextRequest) {
 
     if (image_url !== undefined) {
       await db`
-        UPDATE categories 
+        UPDATE categories
         SET image_url = ${image_url}, updated_at = NOW()
         WHERE id = ${id}
       `;
@@ -92,7 +102,7 @@ export async function PATCH(req: NextRequest) {
 
     if (name !== undefined && name.trim()) {
       await db`
-        UPDATE categories 
+        UPDATE categories
         SET name = ${name.trim()}, updated_at = NOW()
         WHERE id = ${id}
       `;
@@ -102,16 +112,20 @@ export async function PATCH(req: NextRequest) {
       SELECT * FROM categories WHERE id = ${id}
     `;
 
+    if (!updated) {
+      return NextResponse.json({ error: 'Category not found' }, { status: 404 });
+    }
+
     return NextResponse.json({ success: true, category: updated });
   } catch (err) {
     console.error('PATCH error:', err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Internal server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
 // DELETE requires admin
 export async function DELETE(req: NextRequest) {
-  const authError = await requireAdmin(req);
+  const authError = await requireAdminSession();
   if (authError) return authError;
 
   try {
