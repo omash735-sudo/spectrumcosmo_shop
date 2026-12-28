@@ -1,28 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
-
     const sql = getDb();
     const categories = await sql`
       SELECT * FROM template_categories WHERE is_active = true ORDER BY display_order ASC
     `;
     return NextResponse.json(categories);
-  } catch (err: any) {
+  } catch (err) {
     console.error('GET categories error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to load template categories' }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
-  try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
+  try {
     const { name, slug, description, icon, display_order } = await req.json();
 
     if (!name) {
@@ -30,7 +36,12 @@ export async function POST(req: NextRequest) {
     }
 
     const sql = getDb();
-    const finalSlug = slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const finalSlug =
+      slug ||
+      String(name)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
 
     const [category] = await sql`
       INSERT INTO template_categories (name, slug, description, icon, display_order, is_active)
@@ -38,17 +49,19 @@ export async function POST(req: NextRequest) {
       RETURNING *
     `;
     return NextResponse.json(category);
-  } catch (err: any) {
+  } catch (err) {
     console.error('POST category error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to create template category' }, { status: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
+  try {
     const { id, name, slug, description, icon, display_order, is_active } = await req.json();
 
     if (!id) {
@@ -57,7 +70,7 @@ export async function PATCH(req: NextRequest) {
 
     const sql = getDb();
     const [category] = await sql`
-      UPDATE template_categories 
+      UPDATE template_categories
       SET name = COALESCE(${name}, name),
           slug = COALESCE(${slug}, slug),
           description = COALESCE(${description}, description),
@@ -68,18 +81,23 @@ export async function PATCH(req: NextRequest) {
       WHERE id = ${id}
       RETURNING *
     `;
+    if (!category) {
+      return NextResponse.json({ error: 'Template category not found' }, { status: 404 });
+    }
     return NextResponse.json(category);
-  } catch (err: any) {
+  } catch (err) {
     console.error('PATCH category error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update template category' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
+  try {
     const id = new URL(req.url).searchParams.get('id');
     if (!id) {
       return NextResponse.json({ error: 'ID required' }, { status: 400 });
@@ -88,8 +106,8 @@ export async function DELETE(req: NextRequest) {
     const sql = getDb();
     await sql`DELETE FROM template_categories WHERE id = ${id}`;
     return NextResponse.json({ success: true });
-  } catch (err: any) {
+  } catch (err) {
     console.error('DELETE category error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete template category' }, { status: 500 });
   }
 }
