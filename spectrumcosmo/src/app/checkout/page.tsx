@@ -1,313 +1,297 @@
 'use client';
 
-import { useEffect, useState, useMemo, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
-import { useCart } from '@/components/storefront/CartProvider';
-import { useCurrency } from '@/components/storefront/CurrencyProvider';
-import CheckoutStepper from './components/CheckoutStepper';
-import Step1CartReview from './components/Step1CartReview';
-import Step2CustomerInfo from './components/Step2CustomerInfo';
-import Step3OrderReview from './components/Step3OrderReview';
-import { useCheckout } from '@/lib/hooks/useCheckout';
-import { orderService } from '@/lib/services/orderService';
-import toast from 'react-hot-toast';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 
-export default function CheckoutPage() {
-  const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+interface PaymentStatusResponse {
+  order: {
+    id: string;
+    orderNumber: string;
+    status: string;
+    paymentStatus: string;
+    paymentMethod: string | null;
+    totalAmount: number;
+    currency: string;
+    txRef: string | null;
+    paidAt: string | null;
+    expiresAt: string | null;
+  };
+  latestAttempt: {
+    id: string;
+    txRef: string;
+    provider: string;
+    flow: string | null;
+    paymentKind: string | null;
+    amount: number;
+    currency: string;
+    status: string;
+    providerReference: string | null;
+    tan: string | null;
+    checkoutUrl: string | null;
+    verifiedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  } | null;
+  isTerminal: boolean;
+}
+
+function PaymentHandoffContent() {
   const router = useRouter();
-  const { items, subtotalUsd, clearCart } = useCart();
-  const { currency, rates } = useCurrency();
-  const {
-    state,
-    deliveryMethods,
-    setDeliveryMethods,
-    paymentProviders,
-    setPaymentProviders,
-    deliveryFee,
-    nextStep,
-    prevStep,
-    updateForm,
-    selectDeliveryMethod,
-    selectPaymentProvider,
-    applyPromo,
-    removePromo,
-    saveReferral,
-    createOrder,
-    resetCheckout,
-  } = useCheckout();
+  const searchParams = useSearchParams();
 
-  const [preferredCourier, setPreferredCourier] = useState('');
-  const [taxRate, setTaxRate] = useState(16.5);
-  const [taxName, setTaxName] = useState('VAT');
-  const [loadingDeliveryMethods, setLoadingDeliveryMethods] = useState(true);
-  const [loadingPaymentProviders, setLoadingPaymentProviders] = useState(true);
-  const [loadingTax, setLoadingTax] = useState(true);
-  const [isCreatingOrder, setIsCreatingOrder] = useState(false);
-  const [filteredPaymentProviders, setFilteredPaymentProviders] = useState<{
-    automatic: any[];
-    manual: any[];
-  } | null>(null);
+  const orderId = (searchParams.get('orderId') || '').trim();
+  const txRef = (searchParams.get('tx_ref') || searchParams.get('txRef') || '').trim();
+  const providerParam = (searchParams.get('provider') || 'paychangu').trim().toLowerCase();
 
-  const subtotal = subtotalUsd * (rates[currency] ?? 1);
+  const [statusData, setStatusData] = useState<PaymentStatusResponse | null>(null);
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isInitiating, setIsInitiating] = useState(false);
+  const [hasAutoRedirected, setHasAutoRedirected] = useState(false);
 
-  const taxAmount = useMemo(() => {
-    const taxableAmount = subtotal + deliveryFee - state.discountAmount;
-    return (taxableAmount * taxRate) / 100;
-  }, [subtotal, deliveryFee, state.discountAmount, taxRate]);
+  const queryKey = useMemo(() => {
+    if (orderId) return `orderId=${encodeURIComponent(orderId)}`;
+    if (txRef) return `tx_ref=${encodeURIComponent(txRef)}`;
+    return '';
+  }, [orderId, txRef]);
 
-  const finalTotal = useMemo(() => {
-    return subtotal + deliveryFee - state.discountAmount + taxAmount;
-  }, [subtotal, deliveryFee, state.discountAmount, taxAmount]);
-
-  const selectedPaymentProvider = state.selectedPaymentProvider;
-
+  // 1. Poll /api/payments/status with no-store semantics
   useEffect(() => {
-    const loadDeliveryMethods = async () => {
-      try {
-        const methods = await orderService.fetchDeliveryMethods();
-        if (methods.length > 0) {
-          setDeliveryMethods(methods);
-          selectDeliveryMethod(methods[0].id);
-        }
-      } catch (err) {
-        console.error('Failed to load delivery methods:', err);
-      } finally {
-        setLoadingDeliveryMethods(false);
-      }
-    };
-    loadDeliveryMethods();
-  }, []);
+    if (!queryKey) return;
 
-  useEffect(() => {
-    const loadPaymentProviders = async () => {
-      setLoadingPaymentProviders(true);
-      try {
-        const currencyToCountry: Record<string, string> = {
-          MWK: 'MW',
-          USD: 'US',
-          ZAR: 'ZA',
-          EUR: 'EU',
-          NGN: 'NG',
-          GBP: 'GB',
-          KES: 'KE',
-          TZS: 'TZ',
-          ZMW: 'ZM',
-          ZWL: 'ZW',
-        };
-        
-        const country = currencyToCountry[currency] || 'MW';
-        const amount = finalTotal || 1000;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const startedAt = Date.now();
+    const maxPollMs = 20 * 60 * 1000;
 
-        const res = await fetch(
-          `${API_BASE}/api/payment-providers?country=${country}&currency=${currency}&amount=${amount}`
-        );
-        
-        if (res.ok) {
-          const data = await res.json();
-          const automatic = data.automatic || [];
-          const manual = data.manual || [];
-          
-          setFilteredPaymentProviders({ automatic, manual });
-          setPaymentProviders({ automatic, manual });
-          
-          if (automatic.length > 0) {
-            selectPaymentProvider(automatic[0]);
-          } else if (manual.length > 0) {
-            selectPaymentProvider(manual[0]);
-          }
-        } else {
-          const providers = await orderService.fetchPaymentProviders();
-          if (providers) {
-            setFilteredPaymentProviders(providers);
-            setPaymentProviders(providers);
-            if (providers.automatic?.length > 0) {
-              selectPaymentProvider(providers.automatic[0]);
-            } else if (providers.manual?.length > 0) {
-              selectPaymentProvider(providers.manual[0]);
-            }
-          }
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/payments/status?${queryKey}`, {
+          cache: 'no-store',
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          if (!cancelled) setError(data?.error || 'Could not load payment status');
+          return;
         }
-      } catch (err) {
-        console.error('Failed to load payment providers:', err);
-        try {
-          const providers = await orderService.fetchPaymentProviders();
-          if (providers) {
-            setFilteredPaymentProviders(providers);
-            setPaymentProviders(providers);
-            if (providers.automatic?.length > 0) {
-              selectPaymentProvider(providers.automatic[0]);
-            } else if (providers.manual?.length > 0) {
-              selectPaymentProvider(providers.manual[0]);
-            }
-          }
-        } catch (fallbackErr) {
-          console.error('Fallback provider fetch failed:', fallbackErr);
+
+        if (cancelled) return;
+        setStatusData(data);
+        setError(null);
+
+        const attemptUrl = data?.latestAttempt?.checkoutUrl;
+        if (attemptUrl && !checkoutUrl) {
+          setCheckoutUrl(attemptUrl);
         }
-      } finally {
-        setLoadingPaymentProviders(false);
+
+        const elapsed = Date.now() - startedAt;
+        if (!data.isTerminal && elapsed < maxPollMs) {
+          timer = setTimeout(poll, 4000);
+        }
+      } catch {
+        if (!cancelled) {
+          timer = setTimeout(poll, 5000);
+        }
       }
     };
 
-    if (currency && finalTotal > 0) {
-      loadPaymentProviders();
-    }
-  }, [currency, finalTotal, API_BASE]);
-
-  useEffect(() => {
-    const loadTax = async () => {
-      try {
-        const taxRes = await fetch(`${API_BASE}/api/tax`);
-        if (taxRes.ok) {
-          const tax = await taxRes.json();
-          setTaxRate(tax.rate);
-          setTaxName(tax.name);
-        }
-      } catch (err) {
-        console.error('Failed to load tax rate:', err);
-      } finally {
-        setLoadingTax(false);
-      }
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
     };
-    loadTax();
-  }, [API_BASE]);
+  }, [queryKey, checkoutUrl]);
 
-  const handleConfirmOrder = useCallback(async () => {
-    const { form, selectedPaymentProvider, appliedPromo, savedReferral, discountAmount } = state;
-
-    if (!preferredCourier.trim()) {
-      toast.error('Please enter your preferred courier');
+  // 2. Initiate payment attempt once if no checkout_url or TAN exists yet
+  const initiatePayment = async (providerOverride?: 'paychangu' | 'onekhusa') => {
+    if (!orderId) {
+      setError('Missing orderId in URL. Return to /checkout and create an order first.');
       return;
     }
 
-    if (!selectedPaymentProvider) {
-      toast.error('Please select a payment method');
-      return;
-    }
-
-    setIsCreatingOrder(true);
-
-    const mappedItems = items.map(item => ({
-      product_id: item.id,
-      product_name: item.name,
-      quantity: Number(item.quantity),
-      price_usd: Number(item.priceUsd ?? 0),
-    }));
-
-    const payload = {
-      customer_name: form.name,
-      customer_email: form.email,
-      phone_number: form.phone,
-      location: form.location,
-      notes: form.notes || null,
-      items: mappedItems,
-      subtotal: subtotal,
-      custom_delivery_method: preferredCourier,
-      delivery_fee: 0,
-      tax_amount: taxAmount,
-      discount_amount: discountAmount,
-      total_amount: finalTotal,
-      payment_provider_id: selectedPaymentProvider?.id || null,
-      payment_method: selectedPaymentProvider?.name || 'Manual',
-      promo_code_id: appliedPromo?.id || null,
-      promo_code: appliedPromo?.code || null,
-      referral_code: savedReferral || null,
-      currency: currency,
-    };
+    const provider = providerOverride || (providerParam === 'onekhusa' ? 'onekhusa' : 'paychangu');
+    setIsInitiating(true);
+    setError(null);
 
     try {
-      const result = await createOrder(payload);
-      if (result) {
-        clearCart();
-        resetCheckout();
-        router.push(`/checkout/payment?orderId=${result.id}`);
-      }
-    } catch (err) {
-      console.error('Order creation error:', err);
-    } finally {
-      setIsCreatingOrder(false);
-    }
-  }, [state, items, subtotal, taxAmount, finalTotal, preferredCourier, currency, createOrder, clearCart, resetCheckout, router]);
+      const res = await fetch('/api/payments/initiate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId,
+          txRef: txRef || statusData?.order?.txRef || undefined,
+          provider,
+          paymentKind: 'full',
+        }),
+      });
+      const data = await res.json();
 
-  const isEmpty = items.length === 0;
-  const displayProviders = filteredPaymentProviders || paymentProviders;
+      if (!res.ok) {
+        setError(data?.error || 'Failed to initiate payment');
+        return;
+      }
+
+      if (data.checkoutUrl) {
+        setCheckoutUrl(data.checkoutUrl);
+      }
+
+      // Refresh status immediately so latestAttempt (including TAN) renders
+      const statusRes = await fetch(`/api/payments/status?${queryKey}`, {
+        cache: 'no-store',
+      });
+      if (statusRes.ok) {
+        setStatusData(await statusRes.json());
+      }
+    } catch {
+      setError('Network error while contacting payment gateway');
+    } finally {
+      setIsInitiating(false);
+    }
+  };
+
+  // 3. Auto-redirect hosted PayChangu checkout once URL is ready
+  useEffect(() => {
+    const activeProvider = statusData?.latestAttempt?.provider || providerParam;
+    const isTerminal = Boolean(statusData?.isTerminal);
+
+    if (
+      checkoutUrl &&
+      activeProvider === 'paychangu' &&
+      !isTerminal &&
+      !hasAutoRedirected
+    ) {
+      setHasAutoRedirected(true);
+      window.location.assign(checkoutUrl);
+    }
+  }, [checkoutUrl, statusData, providerParam, hasAutoRedirected]);
+
+  const paymentStatus = String(statusData?.order?.paymentStatus || 'pending').toLowerCase();
+  const attempt = statusData?.latestAttempt;
 
   return (
-    <div className="min-h-screen bg-[var(--background)]">
-      <div 
-        className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 lg:py-12"
-        data-onboarding="checkout"
-      >
-        <div className="text-center mb-6">
-          <h1 className="text-2xl sm:text-3xl font-bold text-[var(--foreground)]">Secure Checkout</h1>
-          <p className="text-[var(--foreground-muted)] text-sm mt-1">Complete your purchase with confidence</p>
-        </div>
+    <main className="mx-auto max-w-xl px-4 py-12">
+      <div className="rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
+        <p className="text-xs font-medium uppercase tracking-wider text-neutral-500">
+          SpectrumCosmo Checkout
+        </p>
+        <h1 className="mt-1 text-2xl font-semibold text-neutral-900">
+          Complete Your Payment
+        </h1>
 
-        <CheckoutStepper currentStep={state.step} />
-
-        {isEmpty && state.step === 1 ? (
-          <div className="text-center py-12 bg-[var(--background-card)] rounded-xl border border-[var(--border)]">
-            <p className="text-[var(--foreground-muted)]">Your cart is empty</p>
-            <button
-              onClick={() => router.push('/products')}
-              className="mt-4 text-[var(--primary)] hover:text-[var(--primary-hover)] font-medium"
-            >
-              Continue Shopping →
-            </button>
+        {!queryKey && (
+          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            Missing <code>orderId</code> or <code>tx_ref</code>.{' '}
+            <Link href="/checkout" className="underline font-medium">
+              Go back to checkout
+            </Link>
+            .
           </div>
-        ) : (
-          <>
-            {state.step === 1 && (
-              <Step1CartReview
-                onNext={nextStep}
-                appliedPromo={state.appliedPromo}
-                discountAmount={state.discountAmount}
-                onApplyPromo={(code) => applyPromo(code, subtotal, items.map(i => i.id))}
-                onRemovePromo={removePromo}
-                onSaveReferral={saveReferral}
-                savedReferral={state.savedReferral}
-                isSubmitting={state.isSubmitting}
-                error={state.error}
-              />
-            )}
-
-            {state.step === 2 && (
-              <Step2CustomerInfo
-                form={state.form}
-                onUpdateForm={updateForm}
-                preferredCourier={preferredCourier}
-                onPreferredCourierChange={setPreferredCourier}
-                paymentProviders={displayProviders}
-                selectedPaymentProvider={selectedPaymentProvider}
-                onSelectPaymentProvider={selectPaymentProvider}
-                onNext={nextStep}
-                onPrev={prevStep}
-                isSubmitting={state.isSubmitting}
-                error={state.error}
-                orderTotal={finalTotal}
-              />
-            )}
-
-            {state.step === 3 && (
-              <Step3OrderReview
-                form={state.form}
-                customDeliveryMethod={preferredCourier}
-                selectedPaymentProvider={selectedPaymentProvider}
-                subtotal={subtotal}
-                deliveryFee={deliveryFee}
-                discountAmount={state.discountAmount}
-                taxAmount={taxAmount}
-                taxRate={taxRate}
-                taxName={taxName}
-                finalTotal={finalTotal}
-                onConfirm={handleConfirmOrder}
-                onBack={prevStep}
-                isSubmitting={isCreatingOrder || state.isSubmitting}
-                error={state.error}
-              />
-            )}
-          </>
         )}
+
+        {error && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            {error}
+          </div>
+        )}
+
+        {statusData && (
+          <div className="mt-5 space-y-3 rounded-lg bg-neutral-50 p-4 text-sm">
+            <div className="flex justify-between">
+              <span className="text-neutral-500">Order</span>
+              <span className="font-medium text-neutral-900">
+                {statusData.order.orderNumber}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-neutral-500">Amount</span>
+              <span className="font-medium text-neutral-900">
+                {statusData.order.currency} {statusData.order.totalAmount.toLocaleString()}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-neutral-500">Payment Status</span>
+              <span className="font-semibold uppercase text-neutral-900">
+                {paymentStatus}
+              </span>
+            </div>
+            {attempt?.provider && (
+              <div className="flex justify-between">
+                <span className="text-neutral-500">Gateway</span>
+                <span className="font-medium uppercase text-neutral-900">
+                  {attempt.provider} {attempt.flow ? `(${attempt.flow})` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {attempt?.flow === 'direct_push' && attempt.tan && !statusData?.isTerminal && (
+          <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+            <p className="font-semibold">Approve on your phone</p>
+            <p className="mt-1">
+              Temporary Account Number (TAN):{' '}
+              <code className="rounded bg-white px-2 py-0.5 font-mono font-bold">
+                {attempt.tan}
+              </code>
+            </p>
+            <p className="mt-2 text-xs text-blue-800">
+              Checking settlement automatically every few seconds…
+            </p>
+          </div>
+        )}
+
+        {paymentStatus === 'paid' && (
+          <div className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+            Payment confirmed. Your order is settled.
+          </div>
+        )}
+
+        {paymentStatus === 'reversed' && (
+          <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            This payment was reversed. Please contact support before re-ordering.
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-wrap gap-3">
+          {checkoutUrl && paymentStatus !== 'paid' && (
+            <a
+              href={checkoutUrl}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-neutral-800"
+            >
+              Continue to PayChangu
+            </a>
+          )}
+
+          {!checkoutUrl && paymentStatus !== 'paid' && queryKey && (
+            <button
+              type="button"
+              disabled={isInitiating}
+              onClick={() => initiatePayment('paychangu')}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+            >
+              {isInitiating ? 'Starting PayChangu…' : 'Pay with PayChangu'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => router.push('/account/orders')}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+          >
+            View Orders
+          </button>
+        </div>
       </div>
-    </div>
+    </main>
+  );
+}
+
+export default function CheckoutPaymentPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-sm text-neutral-500">Loading payment…</div>}>
+      <PaymentHandoffContent />
+    </Suspense>
   );
 }
