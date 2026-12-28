@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
+export const dynamic = 'force-dynamic';
+
+function unauthorized() {
+  return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+}
+
+export async function GET() {
   try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+    const admin = await getAdminFromCookies();
+    if (!admin) return unauthorized();
 
     const sql = getDb();
     const messages = await sql`
-      SELECT 
+      SELECT
         cm.*,
         os.name as status_name,
         tc.name as category_name
@@ -27,10 +33,23 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+    const admin = await getAdminFromCookies();
+    if (!admin) return unauthorized();
 
-    const { name, slug, status_id, category_id, title, message, instructions, button_text, button_link, html_content, progress_step, is_active } = await req.json();
+    const {
+      name,
+      slug,
+      status_id,
+      category_id,
+      title,
+      message,
+      instructions,
+      button_text,
+      button_link,
+      html_content,
+      progress_step,
+      is_active,
+    } = await req.json();
 
     if (!name || !message) {
       return NextResponse.json({ error: 'Name and message are required' }, { status: 400 });
@@ -39,11 +58,11 @@ export async function POST(req: NextRequest) {
     const sql = getDb();
     const [result] = await sql`
       INSERT INTO customer_messages (
-        name, slug, status_id, category_id, title, message, instructions, 
+        name, slug, status_id, category_id, title, message, instructions,
         button_text, button_link, html_content, progress_step, is_active
       ) VALUES (
-        ${name}, ${slug}, ${status_id || null}, ${category_id || null}, ${title || null}, ${message}, ${instructions || null},
-        ${button_text || null}, ${button_link || null}, ${html_content || null}, ${progress_step || 0}, ${is_active ?? true}
+        ${name}, ${slug ?? null}, ${status_id || null}, ${category_id || null}, ${title || null}, ${message}, ${instructions || null},
+        ${button_text || null}, ${button_link || null}, ${html_content || null}, ${progress_step ?? 0}, ${is_active ?? true}
       )
       RETURNING *
     `;
@@ -56,10 +75,24 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+    const admin = await getAdminFromCookies();
+    if (!admin) return unauthorized();
 
-    const { id, name, slug, status_id, category_id, title, message, instructions, button_text, button_link, html_content, progress_step, is_active } = await req.json();
+    const {
+      id,
+      name,
+      slug,
+      status_id,
+      category_id,
+      title,
+      message,
+      instructions,
+      button_text,
+      button_link,
+      html_content,
+      progress_step,
+      is_active,
+    } = await req.json();
 
     if (!id) {
       return NextResponse.json({ error: 'ID is required' }, { status: 400 });
@@ -67,19 +100,19 @@ export async function PATCH(req: NextRequest) {
 
     const sql = getDb();
     const [result] = await sql`
-      UPDATE customer_messages 
-      SET name = COALESCE(${name}, name),
-          slug = COALESCE(${slug}, slug),
-          status_id = COALESCE(${status_id}, status_id),
-          category_id = COALESCE(${category_id}, category_id),
-          title = COALESCE(${title}, title),
-          message = COALESCE(${message}, message),
-          instructions = COALESCE(${instructions}, instructions),
-          button_text = COALESCE(${button_text}, button_text),
-          button_link = COALESCE(${button_link}, button_link),
-          html_content = COALESCE(${html_content}, html_content),
-          progress_step = COALESCE(${progress_step}, progress_step),
-          is_active = COALESCE(${is_active}, is_active),
+      UPDATE customer_messages
+      SET name = COALESCE(${name ?? null}, name),
+          slug = COALESCE(${slug ?? null}, slug),
+          status_id = COALESCE(${status_id ?? null}, status_id),
+          category_id = COALESCE(${category_id ?? null}, category_id),
+          title = COALESCE(${title ?? null}, title),
+          message = COALESCE(${message ?? null}, message),
+          instructions = COALESCE(${instructions ?? null}, instructions),
+          button_text = COALESCE(${button_text ?? null}, button_text),
+          button_link = COALESCE(${button_link ?? null}, button_link),
+          html_content = COALESCE(${html_content ?? null}, html_content),
+          progress_step = COALESCE(${progress_step ?? null}, progress_step),
+          is_active = COALESCE(${is_active ?? null}, is_active),
           updated_at = NOW()
       WHERE id = ${id}
       RETURNING *
@@ -93,8 +126,8 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const authError = requireAdmin(req);
-    if (authError) return authError;
+    const admin = await getAdminFromCookies();
+    if (!admin) return unauthorized();
 
     const id = new URL(req.url).searchParams.get('id');
     if (!id) {
