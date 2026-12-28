@@ -1,19 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+export const dynamic = 'force-dynamic';
+
+async function requireAdminSession() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  return null;
+}
+
+export async function GET() {
+  const authError = await requireAdminSession();
+  if (authError) return authError;
 
   try {
     const sql = getDb();
     const areas = await sql`
-      SELECT 
-        id, 
-        area_name, 
-        city, 
-        base_fee, 
+      SELECT
+        id,
+        area_name,
+        city,
+        base_fee,
         express_multiplier,
         estimated_days_standard,
         estimated_days_express,
@@ -39,59 +49,72 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+  const authError = await requireAdminSession();
+  if (authError) return authError;
 
   try {
     const body = await req.json();
-    const { 
-      area_name, 
-      city, 
-      base_fee, 
-      express_multiplier, 
-      estimated_days_standard, 
-      estimated_days_express, 
-      is_active, 
-      sort_order 
+    const {
+      area_name,
+      city,
+      base_fee,
+      express_multiplier,
+      estimated_days_standard,
+      estimated_days_express,
+      is_active,
+      sort_order,
     } = body;
 
-    if (!area_name || !city || base_fee === undefined) {
-      return NextResponse.json({ error: 'Area name, city, and base fee are required' }, { status: 400 });
+    if (!area_name || !city || base_fee === undefined || Number.isNaN(Number(base_fee))) {
+      return NextResponse.json(
+        { error: 'Area name, city, and a valid base fee are required' },
+        { status: 400 }
+      );
     }
 
     const sql = getDb();
     const [newArea] = await sql`
       INSERT INTO delivery_areas (
-        area_name, city, base_fee, express_multiplier, 
+        area_name, city, base_fee, express_multiplier,
         estimated_days_standard, estimated_days_express, is_active, sort_order
       ) VALUES (
-        ${area_name}, ${city}, ${base_fee}, ${express_multiplier || 1.5},
-        ${estimated_days_standard || null}, ${estimated_days_express || null}, 
-        ${is_active ?? true}, ${sort_order || 0}
+        ${area_name}, ${city}, ${Number(base_fee)}, ${express_multiplier ?? 1.5},
+        ${estimated_days_standard ?? null}, ${estimated_days_express ?? null},
+        ${is_active ?? true}, ${sort_order ?? 0}
       )
       RETURNING *
     `;
 
-    return NextResponse.json({
-      ...newArea,
-      base_fee: Number(newArea.base_fee),
-      express_multiplier: Number(newArea.express_multiplier),
-    }, { status: 201 });
+    return NextResponse.json(
+      {
+        ...newArea,
+        base_fee: Number(newArea.base_fee),
+        express_multiplier: Number(newArea.express_multiplier),
+      },
+      { status: 201 }
+    );
   } catch (err: any) {
     console.error('POST /api/admin/delivery-areas error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to create delivery area' }, { status: 500 });
   }
 }
 
 export async function PUT(req: NextRequest) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+  const authError = await requireAdminSession();
+  if (authError) return authError;
 
   try {
     const body = await req.json();
-    const { 
-      id, area_name, city, base_fee, express_multiplier, 
-      estimated_days_standard, estimated_days_express, is_active, sort_order 
+    const {
+      id,
+      area_name,
+      city,
+      base_fee,
+      express_multiplier,
+      estimated_days_standard,
+      estimated_days_express,
+      is_active,
+      sort_order,
     } = body;
 
     if (!id) {
@@ -101,15 +124,15 @@ export async function PUT(req: NextRequest) {
     const sql = getDb();
     const [updated] = await sql`
       UPDATE delivery_areas
-      SET 
-        area_name = ${area_name},
-        city = ${city},
-        base_fee = ${base_fee},
-        express_multiplier = ${express_multiplier},
-        estimated_days_standard = ${estimated_days_standard},
-        estimated_days_express = ${estimated_days_express},
-        is_active = ${is_active},
-        sort_order = ${sort_order},
+      SET
+        area_name = COALESCE(${area_name ?? null}, area_name),
+        city = COALESCE(${city ?? null}, city),
+        base_fee = COALESCE(${base_fee ?? null}, base_fee),
+        express_multiplier = COALESCE(${express_multiplier ?? null}, express_multiplier),
+        estimated_days_standard = COALESCE(${estimated_days_standard ?? null}, estimated_days_standard),
+        estimated_days_express = COALESCE(${estimated_days_express ?? null}, estimated_days_express),
+        is_active = COALESCE(${is_active ?? null}, is_active),
+        sort_order = COALESCE(${sort_order ?? null}, sort_order),
         updated_at = NOW()
       WHERE id = ${id}
       RETURNING *
@@ -126,13 +149,13 @@ export async function PUT(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('PUT /api/admin/delivery-areas error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update delivery area' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+  const authError = await requireAdminSession();
+  if (authError) return authError;
 
   try {
     const { searchParams } = new URL(req.url);
@@ -143,10 +166,19 @@ export async function DELETE(req: NextRequest) {
     }
 
     const sql = getDb();
-    await sql`DELETE FROM delivery_areas WHERE id = ${id}`;
+    const [deleted] = await sql`
+      DELETE FROM delivery_areas
+      WHERE id = ${id}
+      RETURNING id
+    `;
+
+    if (!deleted) {
+      return NextResponse.json({ error: 'Delivery area not found' }, { status: 404 });
+    }
+
     return NextResponse.json({ success: true });
   } catch (err: any) {
     console.error('DELETE /api/admin/delivery-areas error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete delivery area' }, { status: 500 });
   }
 }
