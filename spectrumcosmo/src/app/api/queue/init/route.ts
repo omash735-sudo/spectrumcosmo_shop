@@ -1,11 +1,14 @@
-// app/api/queue/init/route.ts
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { initializeQueueWorker } from '@/lib/queue-worker';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export const dynamic = 'force-dynamic';
+
+export async function POST() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     await initializeQueueWorker();
