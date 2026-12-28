@@ -1,23 +1,22 @@
-// lib/types/order.ts
-
-export type OrderStatus = 
-  | 'pending' 
-  | 'pending_quote' 
-  | 'awaiting_verification' 
-  | 'processing' 
-  | 'shipped' 
-  | 'delivered' 
+export type OrderStatus =
+  | 'pending'
+  | 'pending_quote'
+  | 'awaiting_verification'
+  | 'processing'
+  | 'shipped'
+  | 'delivered'
   | 'cancelled';
 
-export type PaymentStatus = 
-  | 'pending' 
-  | 'awaiting_verification' 
+export type PaymentStatus =
+  | 'pending'
+  | 'awaiting_verification'
   | 'paid'
-  | 'pending_products';
+  | 'pending_products'
+  | 'reversed';
 
-export type QuoteStatus = 
-  | 'pending' 
-  | 'quoted' 
+export type QuoteStatus =
+  | 'pending'
+  | 'quoted'
   | 'paid';
 
 export type DeliveryMethod = {
@@ -54,12 +53,16 @@ export type ServiceabilityResponse = {
 
 export type OrderItem = {
   id: string;
+  product_id?: string;
+  variant_id?: string | null;
   product_name: string;
   quantity: number;
   unit_price: number;
   total_price: number;
   image_url?: string;
   custom_details?: string;
+  selected_size?: string | null;
+  selected_color?: string | null;
 };
 
 export type Order = {
@@ -95,17 +98,18 @@ export type Order = {
   quote_requested_at?: string | null;
   items: OrderItem[];
   custom_delivery_method?: string | null;
-  
+  tx_ref?: string | null;
+
   // Currency fields
-  currency?: string; // Original field - customer's selected currency
-  mwk_amount?: number; // MWK equivalent (what you receive)
-  
-  // New checkout currency fields (immutable - set at checkout)
-  checkout_currency?: string; // The currency the customer checked out in
-  checkout_amount?: number; // The amount in checkout currency
-  expected_mwk_amount?: number; // Expected MWK at checkout time
-  actual_mwk_amount?: number; // Actual MWK received (from payment provider)
-  exchange_rate_used?: number; // Exchange rate at checkout time
+  currency?: string;
+  mwk_amount?: number;
+
+  // Immutable checkout currency fields
+  checkout_currency?: string;
+  checkout_amount?: number;
+  expected_mwk_amount?: number;
+  actual_mwk_amount?: number;
+  exchange_rate_used?: number;
 };
 
 export type PromoCode = {
@@ -126,6 +130,7 @@ export type PaymentProvider = {
   name: string;
   type: 'automatic' | 'manual';
   category: string;
+  code?: string;
   logo_url: string | null;
   account_name: string | null;
   account_number: string | null;
