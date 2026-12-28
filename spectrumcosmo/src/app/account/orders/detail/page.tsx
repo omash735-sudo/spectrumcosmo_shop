@@ -19,6 +19,8 @@ import {
   Printer,
   MessageCircle,
   CreditCard,
+  User as UserIcon,
+  HelpCircle,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { orderService } from '@/lib/services/orderService';
@@ -497,7 +499,7 @@ export default function OrderDetailPage() {
           </h3>
           <div className="space-y-2.5 text-xs sm:text-sm">
             <div className="flex gap-2">
-              <User size={14} className="text-[var(--foreground-muted)] mt-0.5 shrink-0" />
+              <UserIcon size={14} className="text-[var(--foreground-muted)] mt-0.5 shrink-0" />
               <div>
                 <p className="text-[var(--foreground)]">{order.customer_name}</p>
                 <p className="text-xs text-[var(--foreground-muted)] break-all">
@@ -749,46 +751,5 @@ export default function OrderDetailPage() {
         </div>
       )}
     </div>
-  );
-}
-
-function User(props: any) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-      <circle cx="12" cy="7" r="4" />
-    </svg>
-  );
-}
-
-function HelpCircle(props: any) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      {...props}
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
   );
 }
