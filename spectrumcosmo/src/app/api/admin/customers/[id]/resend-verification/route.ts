@@ -1,9 +1,11 @@
 // app/api/admin/customers/[id]/resend-verification/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/auth'
+import { getAdminFromCookies } from '@/lib/auth'
 import { getDb } from '@/lib/db'
 import crypto from 'crypto'
 import nodemailer from 'nodemailer'
+
+export const dynamic = 'force-dynamic'
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
@@ -15,17 +17,22 @@ const transporter = nodemailer.createTransport({
   },
 })
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const authError = requireAdmin(req)
-    if (authError) return authError
+    const admin = await getAdminFromCookies()
+    if (!admin) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     const sql = getDb()
     const { id } = await params
 
     const [user] = await sql`
       SELECT id, name, email, email_verified
-      FROM users 
+      FROM users
       WHERE id = ${id} AND deleted_at IS NULL
     `
 
@@ -60,13 +67,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const token = crypto.randomBytes(32).toString('hex')
     const expiresAt = new Date()
     expiresAt.setHours(expiresAt.getHours() + 24)
+    const expiresAtIso = expiresAt.toISOString()
 
     await sql`
       INSERT INTO email_verifications (user_id, token, expires_at)
-      VALUES (${user.id}, ${token}, ${expiresAt})
+      VALUES (${user.id}, ${token}, ${expiresAtIso}::timestamp)
     `
 
-    const verificationUrl = `${process.env.NEXT_PUBLIC_APP_URL}/api/auth/verify-email?token=${token}`
+    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.shop'
+    const verificationUrl = `${appUrl}/api/auth/verify-email?token=${token}`
 
     await transporter.sendMail({
       from: `"SpectrumCosmo" <${process.env.SMTP_USER}>`,
@@ -92,11 +101,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       `,
     })
 
-    return NextResponse.json({ 
-      success: true, 
-      message: 'Verification email sent successfully' 
+    return NextResponse.json({
+      success: true,
+      message: 'Verification email sent successfully',
     })
-
   } catch (error) {
     console.error('Error in resend verification:', error)
     return NextResponse.json(
