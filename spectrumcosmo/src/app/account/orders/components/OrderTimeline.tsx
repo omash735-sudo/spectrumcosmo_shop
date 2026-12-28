@@ -1,55 +1,62 @@
 'use client';
 
-import { CheckCircle2, Package, Truck, Clock, Send, AlertCircle } from 'lucide-react';
+import { CheckCircle2, Package, Truck, Clock, AlertCircle, XCircle } from 'lucide-react';
 import { Order } from '@/lib/types/order';
-import { STATUS_CONFIG } from '@/lib/order-status';
 
 interface OrderTimelineProps {
   order: Order;
 }
 
+const AUTO_PROVIDERS = new Set(['paychangu', 'onekhusa']);
+
 export default function OrderTimeline({ order }: OrderTimelineProps) {
-  const getTimelineSteps = () => {
-    const steps = [
-      { key: 'placed', label: 'Order Placed', icon: Package, completed: true },
-      { key: 'payment', label: 'Payment', icon: Clock, completed: false },
-      { key: 'processing', label: 'Processing', icon: Package, completed: false },
-      { key: 'shipped', label: 'Shipped', icon: Truck, completed: false },
-      { key: 'delivered', label: 'Delivered', icon: CheckCircle2, completed: false },
-    ];
+  const isPaid = order.payment_status === 'paid';
+  const isAutomated = AUTO_PROVIDERS.has((order.payment_method || '').toLowerCase());
+  const isManualReview = order.status === 'awaiting_verification' && !isAutomated;
 
-    switch (order.status) {
-      case 'pending':
-        steps[1].completed = false;
-        break;
-      case 'awaiting_verification':
-        steps[1].label = 'Payment Under Review';
-        steps[1].icon = AlertCircle;
-        steps[1].completed = true;
-        break;
-      case 'processing':
-        steps[1].completed = true;
-        steps[2].completed = true;
-        break;
-      case 'shipped':
-        steps[1].completed = true;
-        steps[2].completed = true;
-        steps[3].completed = true;
-        break;
-      case 'delivered':
-        steps[1].completed = true;
-        steps[2].completed = true;
-        steps[3].completed = true;
-        steps[4].completed = true;
-        break;
-      default:
-        break;
-    }
+  if (order.status === 'cancelled') {
+    return (
+      <div className="border-t border-[var(--border)] pt-4">
+        <p className="font-semibold text-xs sm:text-sm mb-2 text-[var(--foreground)]">Order Progress</p>
+        <div className="flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+          <XCircle size={14} />
+          <span>Order Cancelled</span>
+        </div>
+      </div>
+    );
+  }
 
-    return steps;
-  };
-
-  const steps = getTimelineSteps();
+  const steps = [
+    { key: 'placed', label: 'Order Placed', icon: Package, completed: true },
+    {
+      key: 'payment',
+      label: isPaid
+        ? 'Payment Confirmed'
+        : isManualReview
+        ? 'Payment Under Review'
+        : 'Payment',
+      icon: isPaid ? CheckCircle2 : isManualReview ? AlertCircle : Clock,
+      completed: isPaid || ['processing', 'shipped', 'delivered'].includes(order.status),
+    },
+    {
+      key: 'processing',
+      label: 'Processing',
+      icon: Package,
+      completed: ['processing', 'shipped', 'delivered'].includes(order.status),
+    },
+    {
+      key: 'shipped',
+      label: 'Shipped',
+      icon: Truck,
+      completed: ['shipped', 'delivered'].includes(order.status),
+    },
+    {
+      key: 'delivered',
+      label: 'Delivered',
+      icon: CheckCircle2,
+      completed: order.status === 'delivered',
+    },
+  ];
 
   return (
     <div className="border-t border-[var(--border)] pt-4">
@@ -57,28 +64,40 @@ export default function OrderTimeline({ order }: OrderTimelineProps) {
       <div className="space-y-2.5">
         {steps.map((step, idx) => {
           const isLast = idx === steps.length - 1;
+          const Icon = step.icon;
           return (
             <div key={step.key} className="flex items-center gap-2 sm:gap-3">
               <div className="relative flex items-center">
-                <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
-                  step.completed ? 'bg-green-500' : 'bg-[var(--border)]'
-                }`} />
+                <div
+                  className={`w-2 h-2 rounded-full ${
+                    step.completed ? 'bg-green-500' : 'bg-[var(--border)]'
+                  }`}
+                />
                 {!isLast && (
-                  <div className={`absolute top-2 left-0.5 w-0.5 h-4 ${
-                    step.completed && steps[idx + 1]?.completed ? 'bg-green-500' : 'bg-[var(--border)]'
-                  }`} />
+                  <div
+                    className={`absolute top-2 left-[3px] w-0.5 h-4 ${
+                      step.completed && steps[idx + 1]?.completed
+                        ? 'bg-green-500'
+                        : 'bg-[var(--border)]'
+                    }`}
+                  />
                 )}
               </div>
               <div className="flex items-center gap-1.5">
-                <step.icon size={10} className={step.completed ? 'text-green-500' : 'text-[var(--foreground-muted)]'} />
-                <p className={`text-[10px] sm:text-xs ${
-                  step.completed ? 'text-[var(--foreground)]' : 'text-[var(--foreground-muted)]'
-                }`}>
+                <Icon
+                  size={12}
+                  className={step.completed ? 'text-green-500' : 'text-[var(--foreground-muted)]'}
+                />
+                <p
+                  className={`text-xs ${
+                    step.completed ? 'text-[var(--foreground)]' : 'text-[var(--foreground-muted)]'
+                  }`}
+                >
                   {step.label}
                 </p>
               </div>
-              {step.completed && idx === 0 && (
-                <span className="text-[9px] sm:text-xs text-[var(--foreground-muted)] ml-auto">
+              {idx === 0 && order.created_at && (
+                <span className="text-[10px] sm:text-xs text-[var(--foreground-muted)] ml-auto">
                   {new Date(order.created_at).toLocaleDateString()}
                 </span>
               )}
