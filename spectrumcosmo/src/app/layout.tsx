@@ -3,7 +3,7 @@ import '@/lib/fetch-patch';
 import type { Metadata, Viewport } from 'next';
 import { Suspense } from 'react';
 import { Toaster } from 'react-hot-toast';
-import { Anton, Kanit, Bangers, Black_Han_Sans } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import './globals.css';
 
 import { ThemeProvider } from './providers';
@@ -21,37 +21,10 @@ import PWAInstallPrompt from '@/components/storefront/PWAInstallPrompt';
 import NativeStatusBar from '@/components/storefront/NativeStatusBar';
 import LayoutWrapper from '@/components/LayoutWrapper';
 
-const anton = Anton({
-  weight: '400',
+const inter = Inter({
   subsets: ['latin'],
-  variable: '--font-anton',
-  display: 'swap',
-});
-
-// ------------------------------------------------------------
-// Kanit is the app-wide UI font (body, nav, buttons, forms, prices).
-// Weights 500 and 600 are explicitly loaded so `font-medium` and
-// `font-semibold` render the real font instead of a browser-
-// synthesized faux-bold, which was causing inconsistent weights.
-// ------------------------------------------------------------
-const kanit = Kanit({
-  weight: ['400', '500', '600', '700', '900'],
-  subsets: ['latin', 'thai'],
-  variable: '--font-kanit',
-  display: 'swap',
-});
-
-const bangers = Bangers({
-  weight: '400',
-  subsets: ['latin'],
-  variable: '--font-bangers',
-  display: 'swap',
-});
-
-const blackHanSans = Black_Han_Sans({
-  weight: '400',
-  subsets: ['latin'],
-  variable: '--font-black-han-sans',
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-inter',
   display: 'swap',
 });
 
@@ -68,7 +41,8 @@ export const metadata: Metadata = {
     default: 'SpectrumCosmo — Wear Your Excitement With Pride',
     template: '%s | SpectrumCosmo',
   },
-  description: 'Custom apparel and anime merchandise. T-shirts, hoodies, pendants, bracelets — every piece tells your story.',
+  description:
+    'Custom apparel and anime merchandise. T-shirts, hoodies, pendants, bracelets — every piece tells your story.',
   keywords: 'anime merchandise, custom apparel, anime t-shirts, hoodies, pendants, bracelets',
   authors: [{ name: 'SpectrumCosmo' }],
   robots: {
@@ -95,20 +69,22 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'SpectrumCosmo — Wear Your Excitement With Pride',
     description: 'Custom apparel and anime merchandise handcrafted for those who live boldly.',
-    images: ['https://res.cloudinary.com/dfsvnaslv/image/upload/v1777984813/1002913280-removebg-preview_cwcz7u.png'],
+    images: [
+      'https://res.cloudinary.com/dfsvnaslv/image/upload/v1777984813/1002913280-removebg-preview_cwcz7u.png',
+    ],
   },
   icons: {
     icon: [
-      { 
+      {
         url: 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426894/app_icon_orange_accent_wi0uge.svg',
         type: 'image/svg+xml',
       },
-      { 
+      {
         url: 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426892/app_icon_dark_vhmfte.svg',
         type: 'image/svg+xml',
         media: '(prefers-color-scheme: dark)',
       },
-      { 
+      {
         url: 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426894/app_icon_light_ce1msw.svg',
         type: 'image/svg+xml',
         media: '(prefers-color-scheme: light)',
@@ -167,10 +143,18 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html 
-      lang="en" 
+    <html
+      lang="en"
       suppressHydrationWarning
-      className={`${anton.variable} ${kanit.variable} ${bangers.variable} ${blackHanSans.variable}`}
+      className={inter.variable}
+      style={
+        {
+          '--font-anton': 'var(--font-inter)',
+          '--font-kanit': 'var(--font-inter)',
+          '--font-bangers': 'var(--font-inter)',
+          '--font-black-han-sans': 'var(--font-inter)',
+        } as React.CSSProperties
+      }
     >
       <head>
         <link
@@ -182,7 +166,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="SpectrumCosmo" />
         <meta name="mobile-web-app-capable" content="yes" />
-        
+
         <link
           rel="icon"
           type="image/png"
@@ -196,7 +180,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           href="https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426890/app_icon_dark_1024_m4n3kk.png"
         />
       </head>
-      <body className="antialiased font-body">
+      <body className="antialiased font-sans tabular-nums">
         <ThemeProvider>
           <ErrorBoundary>
             <UserProvider>
@@ -209,9 +193,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                         <NativeStatusBar />
                         <AppModeWrapper>
                           <Suspense fallback={<LoadingSpinner />}>
-                            <LayoutWrapper>
-                              {children}
-                            </LayoutWrapper>
+                            <LayoutWrapper>{children}</LayoutWrapper>
                           </Suspense>
                         </AppModeWrapper>
                         <PWAInstallPrompt />
@@ -219,10 +201,23 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                           position="top-right"
                           toastOptions={{
                             duration: 4000,
-                            style: { background: '#363636', color: '#fff', borderRadius: '12px' },
-                            success: { duration: 3000, iconTheme: { primary: '#22C55E', secondary: '#fff' } },
-                            error: { duration: 4000, iconTheme: { primary: '#EF4444', secondary: '#fff' } },
-                            loading: { duration: 3000, iconTheme: { primary: '#F97316', secondary: '#fff' } },
+                            style: {
+                              background: '#363636',
+                              color: '#fff',
+                              borderRadius: '12px',
+                            },
+                            success: {
+                              duration: 3000,
+                              iconTheme: { primary: '#22C55E', secondary: '#fff' },
+                            },
+                            error: {
+                              duration: 4000,
+                              iconTheme: { primary: '#EF4444', secondary: '#fff' },
+                            },
+                            loading: {
+                              duration: 3000,
+                              iconTheme: { primary: '#F97316', secondary: '#fff' },
+                            },
                           }}
                         />
                       </NotificationProvider>
