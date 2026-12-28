@@ -1,11 +1,28 @@
 // app/api/admin/dashboard/active-users/route.ts
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getAdminFromRequest } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
+
+interface ActiveUserRow {
+  session_id: string;
+  user_id: string | null;
+  page_url: string;
+  user_agent: string;
+  ip_address: string;
+  device_type: string | null;
+  browser: string | null;
+  os: string | null;
+  visited_at: Date;
+  seconds_ago: number;
+  user_name: string | null;
+  user_email: string | null;
+}
 
 export async function GET(req: Request) {
   try {
-    const admin = getAdminFromRequest(req as any);
+    const admin = await getAdminFromCookies();
     if (!admin) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -16,16 +33,15 @@ export async function GET(req: Request) {
 
     if (isNaN(cutoffMinutes) || cutoffMinutes < 1) {
       cutoffMinutes = 15;
+    } else if (cutoffMinutes > 1440) {
+      cutoffMinutes = 1440;
     }
 
-    const cutoffTime = new Date();
-    cutoffTime.setMinutes(cutoffTime.getMinutes() - cutoffMinutes);
-
+    const cutoffTime = new Date(Date.now() - cutoffMinutes * 60 * 1000);
     const sql = getDb();
 
-    // Get users from active_users table
     const users = await sql`
-      SELECT 
+      SELECT
         au.session_id,
         au.user_id,
         au.current_page as page_url,
@@ -43,26 +59,23 @@ export async function GET(req: Request) {
       WHERE au.last_seen >= ${cutoffTime.toISOString()}::timestamptz
         AND (u.id IS NULL OR u.is_admin = false)
       ORDER BY au.last_seen DESC
-    `;
+      LIMIT 200
+    ` as ActiveUserRow[];
 
-    const countResult = await sql`
-      SELECT COUNT(DISTINCT au.session_id) as count
-      FROM active_users au
-      LEFT JOIN users u ON au.user_id = u.id
-      WHERE au.last_seen >= ${cutoffTime.toISOString()}::timestamptz
-        AND (u.id IS NULL OR u.is_admin = false)
-    `;
+    const uniqueSessions = new Set(users.map((u) => u.session_id));
 
-    const total = countResult[0]?.count || 0;
-
-    const formattedUsers = (users as any[]).map((user: any) => ({
+    const formattedUsers = users.map((user) => ({
       ...user,
-      device_type: user.device_type === 'mobile' ? 'Mobile' : 
-                    user.device_type === 'tablet' ? 'Tablet' : 'Desktop',
+      device_type:
+        user.device_type === 'mobile'
+          ? 'Mobile'
+          : user.device_type === 'tablet'
+            ? 'Tablet'
+            : 'Desktop',
     }));
 
     return NextResponse.json({
-      count: total,
+      count: uniqueSessions.size,
       users: formattedUsers,
       cutoff: cutoffTime.toISOString(),
     });
@@ -73,4 +86,4 @@ export async function GET(req: Request) {
       { status: 500 }
     );
   }
-                                 }
+}
