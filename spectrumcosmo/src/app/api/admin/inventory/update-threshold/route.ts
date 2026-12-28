@@ -1,11 +1,15 @@
 // app/api/admin/inventory/update-threshold/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { productId, threshold } = await req.json();
@@ -18,8 +22,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Threshold value required' }, { status: 400 });
     }
 
-    if (typeof threshold !== 'number' || threshold < 0) {
-      return NextResponse.json({ error: 'Threshold must be a positive number' }, { status: 400 });
+    if (typeof threshold !== 'number' || Number.isNaN(threshold) || threshold < 0) {
+      return NextResponse.json(
+        { error: 'Threshold must be a non-negative number' },
+        { status: 400 }
+      );
     }
 
     const sql = getDb();
@@ -33,7 +40,7 @@ export async function POST(req: NextRequest) {
     }
 
     await sql`
-      UPDATE products 
+      UPDATE products
       SET low_stock_threshold = ${threshold}, updated_at = NOW()
       WHERE id = ${productId}
     `;
@@ -42,12 +49,12 @@ export async function POST(req: NextRequest) {
       success: true,
       message: 'Low stock threshold updated successfully',
       productId,
-      threshold
+      threshold,
     });
-  } catch (err: any) {
+  } catch (err) {
     console.error('Threshold update error:', err);
     return NextResponse.json(
-      { error: err.message || 'Failed to update threshold' },
+      { error: 'Failed to update threshold' },
       { status: 500 }
     );
   }
