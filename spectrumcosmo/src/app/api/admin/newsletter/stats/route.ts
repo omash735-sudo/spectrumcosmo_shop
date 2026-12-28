@@ -1,11 +1,15 @@
 // app/api/admin/newsletter/stats/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 
-export async function GET(req: NextRequest) {
-  const authError = await requireAdmin(req);
-  if (authError) return authError;
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
@@ -15,7 +19,7 @@ export async function GET(req: NextRequest) {
     `;
 
     const [activeCount] = await sql`
-      SELECT COUNT(*) as count FROM subscribers 
+      SELECT COUNT(*) as count FROM subscribers
       WHERE status = 'confirmed' AND confirmed_at > NOW() - INTERVAL '90 days'
     `;
 
@@ -24,7 +28,7 @@ export async function GET(req: NextRequest) {
     `;
 
     const [avgStats] = await sql`
-      SELECT 
+      SELECT
         AVG(open_count) as avg_open_count,
         AVG(total_subscribers) as avg_total_subscribers
       FROM newsletter_campaigns
@@ -33,11 +37,13 @@ export async function GET(req: NextRequest) {
 
     let averageOpenRate = 0;
     if (avgStats?.avg_open_count && avgStats?.avg_total_subscribers) {
-      averageOpenRate = Math.round((Number(avgStats.avg_open_count) / Number(avgStats.avg_total_subscribers)) * 100);
+      averageOpenRate = Math.round(
+        (Number(avgStats.avg_open_count) / Number(avgStats.avg_total_subscribers)) * 100
+      );
     }
 
     const campaignPerformance = await sql`
-      SELECT 
+      SELECT
         id,
         title,
         sent_at,
@@ -53,17 +59,17 @@ export async function GET(req: NextRequest) {
     `;
 
     const growthData = await sql`
-      SELECT 
+      SELECT
         TO_CHAR(DATE_TRUNC('month', created_at), 'Mon YYYY') as month,
         COUNT(*) as new_count
-      FROM subscribers 
+      FROM subscribers
       WHERE status = 'confirmed' AND created_at > NOW() - INTERVAL '6 months'
       GROUP BY DATE_TRUNC('month', created_at)
       ORDER BY DATE_TRUNC('month', created_at) ASC
     `;
 
     const unsubscribeLogs = await sql`
-      SELECT 
+      SELECT
         id,
         email,
         reason,
