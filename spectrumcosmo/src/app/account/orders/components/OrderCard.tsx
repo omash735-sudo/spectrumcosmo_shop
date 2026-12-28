@@ -60,7 +60,10 @@ export default function OrderCard({ order, onRefresh }: OrderCardProps) {
 
   const statusConfig = STATUS_CONFIG[order.status] || STATUS_CONFIG.pending;
   const StatusIcon = statusConfig.icon;
-  const paymentConfig = PAYMENT_STATUS_CONFIG[order.payment_status] || PAYMENT_STATUS_CONFIG.pending;
+
+  const paymentStatusKey = String(order.payment_status ?? 'pending').toLowerCase();
+  const paymentConfig =
+    PAYMENT_STATUS_CONFIG[paymentStatusKey] || PAYMENT_STATUS_CONFIG.pending;
 
   const normalizedMethod = (order.payment_method || '').toLowerCase();
   const isAutomatedRail = AUTO_PROVIDERS.has(normalizedMethod);
@@ -77,6 +80,18 @@ export default function OrderCard({ order, onRefresh }: OrderCardProps) {
   const displayCurrency = order.checkout_currency || order.currency || 'MWK';
   const totalAmount = parseAmount(order.checkout_amount || order.total_amount);
 
+  const orderTxRef =
+    (order as any).tx_ref || (order as any).payment_reference || '';
+  const retryPaymentHref = (() => {
+    const params = new URLSearchParams({
+      orderId: order.id,
+      rail: 'automated',
+      provider: normalizedMethod,
+    });
+    if (orderTxRef) params.set('tx_ref', String(orderTxRef));
+    return `/checkout/payment?${params.toString()}`;
+  })();
+
   const handleUploadProof = async (file: File, note: string, transactionRef: string) => {
     setUploading(true);
     try {
@@ -92,7 +107,9 @@ export default function OrderCard({ order, onRefresh }: OrderCardProps) {
         }
       );
       const uploadData = await uploadRes.json();
-      if (!uploadData.secure_url) throw new Error('Upload failed');
+      if (!uploadRes.ok || !uploadData.secure_url) {
+        throw new Error(uploadData?.error?.message || 'Upload failed');
+      }
 
       await orderService.uploadPaymentProof(
         order.id,
@@ -187,7 +204,7 @@ export default function OrderCard({ order, onRefresh }: OrderCardProps) {
           </div>
           <div className="text-right shrink-0">
             <p className="text-xs text-[var(--foreground-muted)]">Total</p>
-            <p className="text-base sm:text-lg font-bold text-[var(--primary)]">
+            <p className="text-base sm:text-lg font-bold text-[var(--primary)] tabular-nums">
               {formatCurrency(totalAmount, displayCurrency)}
             </p>
           </div>
@@ -225,7 +242,7 @@ export default function OrderCard({ order, onRefresh }: OrderCardProps) {
                       <p className="text-[var(--foreground)]">{item.product_name}</p>
                       <p className="text-xs text-[var(--foreground-muted)]">Qty: {item.quantity}</p>
                     </div>
-                    <p className="text-sm font-medium text-[var(--foreground)]">
+                    <p className="text-sm font-medium text-[var(--foreground)] tabular-nums">
                       {formatCurrency(itemTotal, displayCurrency)}
                     </p>
                   </div>
@@ -258,7 +275,7 @@ export default function OrderCard({ order, onRefresh }: OrderCardProps) {
                 <span>Automated gateway payment is still pending.</span>
               </div>
               <Link
-                href={`/checkout/payment?orderId=${encodeURIComponent(order.id)}&rail=automated&provider=${encodeURIComponent(normalizedMethod)}`}
+                href={retryPaymentHref}
                 className="inline-flex items-center justify-center rounded-lg bg-[var(--primary)] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[var(--primary-hover)] transition"
               >
                 Continue Payment
