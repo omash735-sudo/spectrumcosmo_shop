@@ -1,183 +1,102 @@
-// app/api/faqs/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { sendMail } from '@/lib/mailer';
-import { getVerifiedUser } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-// Types
-interface FAQ {
-  id: string;
-  question: string;
-  answer: string | null;
-  created_at: Date;
-}
+export const dynamic = 'force-dynamic';
 
-interface FAQRequest {
-  question: string;
-  name?: string;
-  email?: string;
-}
-
-interface VerifiedUser {
-  id: string;
-  name: string;
-  email: string;
-}
-
-// Constants
-const MAX_QUESTION_LENGTH = 1000;
-const MIN_QUESTION_LENGTH = 10;
-
-function validateQuestion(question: string): string | null {
-  if (!question || question.trim().length === 0) {
-    return 'Question is required';
-  }
-  if (question.length < MIN_QUESTION_LENGTH) {
-    return `Question must be at least ${MIN_QUESTION_LENGTH} characters`;
-  }
-  if (question.length > MAX_QUESTION_LENGTH) {
-    return `Question cannot exceed ${MAX_QUESTION_LENGTH} characters`;
+async function requireAdminSession() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   return null;
 }
 
-function validateEmail(email: string | undefined): boolean {
-  if (!email) return true; // Email is optional for guests
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  return emailRegex.test(email);
-}
-
-function sanitizeInput(input: string): string {
-  return input.trim().replace(/[<>]/g, '');
-}
-
+// GET all FAQs (admin view)
 export async function GET() {
+  const authError = await requireAdminSession();
+  if (authError) return authError;
+
   try {
     const sql = getDb();
     const faqs = await sql`
-      SELECT id, question, answer, created_at 
-      FROM faqs 
-      WHERE is_published = true AND is_answered = true
-      ORDER BY created_at DESC
-    ` as FAQ[];
-    
+      SELECT * FROM faqs ORDER BY created_at DESC
+    `;
     return NextResponse.json(faqs);
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Internal server error';
-    console.error('Failed to fetch FAQs:', errorMessage);
-    return NextResponse.json({ error: 'Failed to load FAQs' }, { status: 500 });
+    console.error('GET /api/admin/faqs error:', err);
+    return NextResponse.json({ error: 'Failed to fetch FAQs' }, { status: 500 });
   }
 }
 
+// POST - admin adds or answers FAQ
 export async function POST(req: NextRequest) {
-  // Rate limiting removed – rely on database or other mechanisms if needed.
-  // No Redis connection attempted here.
-  
+  const authError = await requireAdminSession();
+  if (authError) return authError;
+
   try {
-    const body = await req.json() as FAQRequest;
-    let { question, name, email } = body;
-    
-    // Validate question
-    const questionError = validateQuestion(question);
-    if (questionError) {
-      return NextResponse.json({ error: questionError }, { status: 400 });
-    }
-    
-    // Validate email if provided
-    if (email && !validateEmail(email)) {
-      return NextResponse.json({ error: 'Please enter a valid email address' }, { status: 400 });
-    }
-    
-    // Sanitize inputs
-    question = sanitizeInput(question);
-    name = name ? sanitizeInput(name) : undefined;
-    email = email ? email.toLowerCase().trim() : undefined;
-    
+    const { id, question, answer, is_published } = await req.json();
     const sql = getDb();
-    
-    // Get authenticated user (handles the destructuring correctly)
-    const authResult = await getVerifiedUser(req);
-    const user = authResult.user as VerifiedUser | null;
-    const authError = authResult.error;
-    
-    // Determine submitter info
-    let submitterEmail = email || user?.email || null;
-    let submitterName = name || user?.name || null;
-    
-    // If user is authenticated but didn't provide email, use their registered email
-    if (user && !email) {
-      submitterEmail = user.email;
-      submitterName = user.name;
-    }
-    
-    await sql`
-      INSERT INTO faqs (question, asked_by_email, asked_by_name, is_published, is_answered)
-      VALUES (${question}, ${submitterEmail}, ${submitterName}, false, false)
-    `;
-    
-    // Notify admin (fire and forget)
-    const adminEmail = process.env.ADMIN_EMAIL || process.env.SMTP_USER;
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.com';
-    
-    if (adminEmail) {
-      const adminNotificationHtml = `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 12px;">
-          <h2 style="color: #F97316; margin-bottom: 20px;">New FAQ Question</h2>
-          <p><strong>From:</strong> ${submitterName || submitterEmail || 'Anonymous'}</p>
-          <p><strong>Email:</strong> ${submitterEmail || 'Not provided'}</p>
-          <div style="background: #f5f5f5; padding: 15px; border-radius: 8px; margin: 15px 0;">
-            <p style="margin: 0; white-space: pre-wrap;">${question}</p>
-          </div>
-          <p style="margin-top: 20px;">
-            <a href="${appUrl}/admin/faqs" style="background: #F97316; color: white; padding: 10px 20px; text-decoration: none; border-radius: 6px;">View in Admin Panel</a>
-          </p>
-          <hr style="margin: 20px 0;" />
-          <p style="font-size: 12px; color: #888;">SpectrumCosmo FAQ System</p>
-        </div>
+
+    if (id) {
+      const [updated] = await sql`
+        UPDATE faqs
+        SET
+          answer = ${answer},
+          is_answered = true,
+          answered_at = NOW(),
+          is_published = ${Boolean(is_published)},
+          updated_at = NOW()
+        WHERE id = ${id}
+        RETURNING id
       `;
-      
-      sendMail({
-        to: adminEmail,
-        subject: `New FAQ Question from ${submitterName || submitterEmail || 'Anonymous'}`,
-        text: `New question: ${question}\nFrom: ${submitterName || submitterEmail || 'Anonymous'}`,
-        html: adminNotificationHtml,
-      }).catch(err => {
-        console.error('Failed to send admin notification:', err);
-      });
-    }
-    
-    // Send confirmation to user if email provided
-    if (submitterEmail) {
-      const confirmationHtml = `
-        <div style="font-family: Arial, sans-serif; max-width: 500px; margin: auto; padding: 20px; text-align: center;">
-          <h2 style="color: #F97316;">Thank You for Your Question</h2>
-          <p>We've received your question and will respond within 24-48 hours.</p>
-          <p style="color: #666; font-size: 14px;">Your question: "${question.substring(0, 100)}${question.length > 100 ? '...' : ''}"</p>
-          <hr style="margin: 20px 0;" />
-          <p style="font-size: 12px; color: #888;">SpectrumCosmo – Wear your excitement with pride.</p>
-        </div>
+
+      if (!updated) {
+        return NextResponse.json({ error: 'FAQ not found' }, { status: 404 });
+      }
+    } else {
+      if (!question?.trim() || !answer?.trim()) {
+        return NextResponse.json({ error: 'Question and answer are required' }, { status: 400 });
+      }
+
+      await sql`
+        INSERT INTO faqs (question, answer, is_published, is_answered, answered_at)
+        VALUES (${question.trim()}, ${answer.trim()}, ${is_published ?? true}, true, NOW())
       `;
-      
-      sendMail({
-        to: submitterEmail,
-        subject: 'We received your question – SpectrumCosmo',
-        text: `Thank you for your question. We'll respond within 24-48 hours.\n\nYour question: ${question}`,
-        html: confirmationHtml,
-      }).catch(err => {
-        console.error('Failed to send confirmation email:', err);
-      });
     }
-    
-    return NextResponse.json({ 
-      success: true, 
-      message: 'Question submitted successfully. We will answer within 24-48 hours.' 
-    });
-    
+
+    return NextResponse.json({ success: true });
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Internal server error';
-    console.error('FAQ submission error:', errorMessage);
-    return NextResponse.json({ 
-      error: 'Failed to submit question. Please try again later.' 
-    }, { status: 500 });
+    console.error('POST /api/admin/faqs error:', err);
+    return NextResponse.json({ error: 'Failed to save FAQ' }, { status: 500 });
+  }
+}
+
+// DELETE - remove FAQ
+export async function DELETE(req: NextRequest) {
+  const authError = await requireAdminSession();
+  if (authError) return authError;
+
+  try {
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ error: 'ID required' }, { status: 400 });
+    }
+
+    const sql = getDb();
+    const [deleted] = await sql`
+      DELETE FROM faqs
+      WHERE id = ${id}
+      RETURNING id
+    `;
+
+    if (!deleted) {
+      return NextResponse.json({ error: 'FAQ not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error('DELETE /api/admin/faqs error:', err);
+    return NextResponse.json({ error: 'Failed to delete FAQ' }, { status: 500 });
   }
 }
