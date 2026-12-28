@@ -1,297 +1,303 @@
-'use client';
+ 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
+import toast from 'react-hot-toast';
+import Navbar from '@/components/storefront/Navbar';
+import Footer from '@/components/storefront/Footer';
+import { useCart } from '@/components/storefront/CartProvider';
+import { useCurrency } from '@/components/storefront/CurrencyProvider';
+import { formatCurrencyAmount } from '@/lib/currency';
+import { orderService } from '@/lib/services/orderService';
+import { CheckoutFormData, PaymentProvider } from '@/lib/types/order';
+import CheckoutStepper from './components/CheckoutStepper';
+import Step1CartReview from './components/Step1CartReview';
+import Step2CustomerInfo from './components/Step2CustomerInfo';
+import Step3OrderReview from './components/Step3OrderReview';
 
-interface PaymentStatusResponse {
-  order: {
-    id: string;
-    orderNumber: string;
-    status: string;
-    paymentStatus: string;
-    paymentMethod: string | null;
-    totalAmount: number;
-    currency: string;
-    txRef: string | null;
-    paidAt: string | null;
-    expiresAt: string | null;
-  };
-  latestAttempt: {
-    id: string;
-    txRef: string;
-    provider: string;
-    flow: string | null;
-    paymentKind: string | null;
-    amount: number;
-    currency: string;
-    status: string;
-    providerReference: string | null;
-    tan: string | null;
-    checkoutUrl: string | null;
-    verifiedAt: string | null;
-    createdAt: string;
-    updatedAt: string;
-  } | null;
-  isTerminal: boolean;
-}
+const AUTO_PROVIDERS = new Set(['paychangu', 'onekhusa']);
 
-function PaymentHandoffContent() {
+const INITIAL_FORM: CheckoutFormData = {
+  name: '',
+  email: '',
+  phone: '',
+  location: '',
+  notes: '',
+};
+
+export default function CheckoutPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const { items, clearCart } = useCart();
+  const { currency, rates } = useCurrency();
 
-  const orderId = (searchParams.get('orderId') || '').trim();
-  const txRef = (searchParams.get('tx_ref') || searchParams.get('txRef') || '').trim();
-  const providerParam = (searchParams.get('provider') || 'paychangu').trim().toLowerCase();
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
+  const [form, setForm] = useState<CheckoutFormData>(INITIAL_FORM);
+  const [preferredCourier, setPreferredCourier] = useState('');
 
-  const [statusData, setStatusData] = useState<PaymentStatusResponse | null>(null);
-  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [promoCode, setPromoCode] = useState('');
+  const [promoDiscount, setPromoDiscount] = useState(0);
+  const [referralCode, setReferralCode] = useState('');
+  const [referralDiscount, setReferralDiscount] = useState(0);
+
+  const [paymentProviders, setPaymentProviders] = useState<{
+    automatic: PaymentProvider[];
+    manual: PaymentProvider[];
+  } | null>(null);
+  const [selectedPaymentProvider, setSelectedPaymentProvider] =
+    useState<PaymentProvider | null>(null);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isInitiating, setIsInitiating] = useState(false);
-  const [hasAutoRedirected, setHasAutoRedirected] = useState(false);
 
-  const queryKey = useMemo(() => {
-    if (orderId) return `orderId=${encodeURIComponent(orderId)}`;
-    if (txRef) return `tx_ref=${encodeURIComponent(txRef)}`;
-    return '';
-  }, [orderId, txRef]);
+  const fxRate = rates[currency] ?? 1;
 
-  // 1. Poll /api/payments/status with no-store semantics
+  const subtotal = useMemo(
+    () => items.reduce((sum, item) => sum + item.priceUsd * fxRate * item.quantity, 0),
+    [items, fxRate]
+  );
+
+  const discountAmount = promoDiscount + referralDiscount;
+  const taxableSubtotal = Math.max(0, subtotal - discountAmount);
+
+  // Courier fee stays "To be confirmed" (0) until courier quotes are wired; adjust if needed.
+  const deliveryFee = 0;
+  const taxRate = 0;
+  const taxName = 'Tax';
+  const taxAmount = useMemo(
+    () => Number(((taxableSubtotal * taxRate) / 100).toFixed(2)),
+    [taxableSubtotal, taxRate]
+  );
+  const finalTotal = Math.max(0, taxableSubtotal + deliveryFee + taxAmount);
+
   useEffect(() => {
-    if (!queryKey) return;
-
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const startedAt = Date.now();
-    const maxPollMs = 20 * 60 * 1000;
-
-    const poll = async () => {
+    const loadProviders = async () => {
       try {
-        const res = await fetch(`/api/payments/status?${queryKey}`, {
+        const res = await fetch(`/api/payment-providers?currency=${currency}`, {
           cache: 'no-store',
         });
+        if (!res.ok) return;
         const data = await res.json();
-
-        if (!res.ok) {
-          if (!cancelled) setError(data?.error || 'Could not load payment status');
-          return;
-        }
-
         if (cancelled) return;
-        setStatusData(data);
-        setError(null);
-
-        const attemptUrl = data?.latestAttempt?.checkoutUrl;
-        if (attemptUrl && !checkoutUrl) {
-          setCheckoutUrl(attemptUrl);
-        }
-
-        const elapsed = Date.now() - startedAt;
-        if (!data.isTerminal && elapsed < maxPollMs) {
-          timer = setTimeout(poll, 4000);
-        }
-      } catch {
-        if (!cancelled) {
-          timer = setTimeout(poll, 5000);
-        }
+        setPaymentProviders({
+          automatic: data.automatic || [],
+          manual: data.manual || [],
+        });
+      } catch (err) {
+        console.error('Failed to load initial payment providers:', err);
       }
     };
-
-    poll();
+    loadProviders();
     return () => {
       cancelled = true;
-      if (timer) clearTimeout(timer);
     };
-  }, [queryKey, checkoutUrl]);
+  }, [currency]);
 
-  // 2. Initiate payment attempt once if no checkout_url or TAN exists yet
-  const initiatePayment = async (providerOverride?: 'paychangu' | 'onekhusa') => {
-    if (!orderId) {
-      setError('Missing orderId in URL. Return to /checkout and create an order first.');
+  const handleUpdateForm = useCallback(
+    (field: keyof CheckoutFormData, value: string) => {
+      setForm((prev) => ({ ...prev, [field]: value }));
+    },
+    []
+  );
+
+  const handleConfirmOrder = async () => {
+    if (items.length === 0) {
+      setError('Your cart is empty.');
+      setCurrentStep(1);
       return;
     }
 
-    const provider = providerOverride || (providerParam === 'onekhusa' ? 'onekhusa' : 'paychangu');
-    setIsInitiating(true);
+    if (!selectedPaymentProvider) {
+      setError('Please select a payment method before confirming.');
+      setCurrentStep(2);
+      return;
+    }
+
+    setIsSubmitting(true);
     setError(null);
 
     try {
-      const res = await fetch('/api/payments/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          orderId,
-          txRef: txRef || statusData?.order?.txRef || undefined,
-          provider,
-          paymentKind: 'full',
-        }),
-      });
-      const data = await res.json();
+      const providerKey = (
+        selectedPaymentProvider.code ||
+        selectedPaymentProvider.id ||
+        selectedPaymentProvider.name ||
+        ''
+      ).toLowerCase();
+      const isAutomated =
+        selectedPaymentProvider.type === 'automatic' || AUTO_PROVIDERS.has(providerKey);
 
-      if (!res.ok) {
-        setError(data?.error || 'Failed to initiate payment');
-        return;
+      const payload = {
+        customer_name: form.name.trim(),
+        customer_email: form.email.trim(),
+        phone_number: form.phone.trim(),
+        delivery_address: form.location.trim(),
+        notes: form.notes.trim(),
+        custom_delivery_method: preferredCourier.trim(),
+        payment_method: providerKey || selectedPaymentProvider.name,
+        payment_provider_id: selectedPaymentProvider.id,
+        currency,
+        subtotal,
+        discount_amount: discountAmount,
+        delivery_fee: deliveryFee,
+        tax_amount: taxAmount,
+        total_amount: finalTotal,
+        promo_code: promoCode.trim() || undefined,
+        referral_code: referralCode.trim() || undefined,
+        items: items.map((item) => ({
+          product_id: item.id,
+          product_name: item.name,
+          quantity: item.quantity,
+          unit_price: Number((item.priceUsd * fxRate).toFixed(2)),
+          total_price: Number((item.priceUsd * fxRate * item.quantity).toFixed(2)),
+          image_url: item.imageUrl,
+          selected_size: (item as any).selectedSize,
+          selected_color: (item as any).selectedColor,
+        })),
+      };
+
+      const created = await orderService.createOrder(payload as any);
+      const orderId = created?.id || created?.order?.id;
+      const txRef = created?.tx_ref || created?.txRef || created?.order?.tx_ref || '';
+
+      if (!orderId) {
+        throw new Error('Order was created without an order ID.');
       }
 
-      if (data.checkoutUrl) {
-        setCheckoutUrl(data.checkoutUrl);
+      clearCart();
+      toast.success('Order created. Proceeding to payment...');
+
+      const params = new URLSearchParams({ orderId: String(orderId) });
+      if (txRef) params.set('tx_ref', String(txRef));
+      if (isAutomated) {
+        params.set('rail', 'automated');
+        if (providerKey) params.set('provider', providerKey);
+      } else {
+        params.set('rail', 'manual');
       }
 
-      // Refresh status immediately so latestAttempt (including TAN) renders
-      const statusRes = await fetch(`/api/payments/status?${queryKey}`, {
-        cache: 'no-store',
-      });
-      if (statusRes.ok) {
-        setStatusData(await statusRes.json());
-      }
-    } catch {
-      setError('Network error while contacting payment gateway');
+      router.push(`/checkout/payment?${params.toString()}`);
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to create order. Please try again.';
+      setError(msg);
+      toast.error(msg);
     } finally {
-      setIsInitiating(false);
+      setIsSubmitting(false);
     }
   };
 
-  // 3. Auto-redirect hosted PayChangu checkout once URL is ready
-  useEffect(() => {
-    const activeProvider = statusData?.latestAttempt?.provider || providerParam;
-    const isTerminal = Boolean(statusData?.isTerminal);
-
-    if (
-      checkoutUrl &&
-      activeProvider === 'paychangu' &&
-      !isTerminal &&
-      !hasAutoRedirected
-    ) {
-      setHasAutoRedirected(true);
-      window.location.assign(checkoutUrl);
-    }
-  }, [checkoutUrl, statusData, providerParam, hasAutoRedirected]);
-
-  const paymentStatus = String(statusData?.order?.paymentStatus || 'pending').toLowerCase();
-  const attempt = statusData?.latestAttempt;
-
   return (
-    <main className="mx-auto max-w-xl px-4 py-12">
-      <div className="rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
-        <p className="text-xs font-medium uppercase tracking-wider text-neutral-500">
-          SpectrumCosmo Checkout
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold text-neutral-900">
-          Complete Your Payment
-        </h1>
-
-        {!queryKey && (
-          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            Missing <code>orderId</code> or <code>tx_ref</code>.{' '}
-            <Link href="/checkout" className="underline font-medium">
-              Go back to checkout
-            </Link>
-            .
+    <>
+      <Navbar />
+      <main className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8">
+        <div className="max-w-5xl mx-auto space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <Link
+                href="/products"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm text-[var(--foreground-muted)] hover:text-[var(--primary)] mb-1"
+              >
+                <ArrowLeft size={14} />
+                Continue Shopping
+              </Link>
+              <h1 className="text-2xl sm:text-3xl font-bold text-[var(--foreground)]">
+                Checkout
+              </h1>
+            </div>
+            <div className="text-right text-xs sm:text-sm text-[var(--foreground-muted)]">
+              <span>Estimated Total: </span>
+              <strong className="text-[var(--primary)]">
+                {formatCurrencyAmount(finalTotal, currency)}
+              </strong>
+            </div>
           </div>
-        )}
 
-        {error && (
-          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            {error}
-          </div>
-        )}
+          <CheckoutStepper currentStep={currentStep} />
 
-        {statusData && (
-          <div className="mt-5 space-y-3 rounded-lg bg-neutral-50 p-4 text-sm">
-            <div className="flex justify-between">
-              <span className="text-neutral-500">Order</span>
-              <span className="font-medium text-neutral-900">
-                {statusData.order.orderNumber}
-              </span>
+          {error && currentStep === 3 && (
+            <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+              <AlertCircle size={18} />
+              <span>{error}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-neutral-500">Amount</span>
-              <span className="font-medium text-neutral-900">
-                {statusData.order.currency} {statusData.order.totalAmount.toLocaleString()}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-neutral-500">Payment Status</span>
-              <span className="font-semibold uppercase text-neutral-900">
-                {paymentStatus}
-              </span>
-            </div>
-            {attempt?.provider && (
-              <div className="flex justify-between">
-                <span className="text-neutral-500">Gateway</span>
-                <span className="font-medium uppercase text-neutral-900">
-                  {attempt.provider} {attempt.flow ? `(${attempt.flow})` : ''}
+          )}
+
+          {currentStep === 1 && (
+            <Step1CartReview
+              promoCode={promoCode}
+              onPromoCodeChange={setPromoCode}
+              promoDiscount={promoDiscount}
+              onPromoDiscountChange={setPromoDiscount}
+              referralCode={referralCode}
+              onReferralCodeChange={setReferralCode}
+              referralDiscount={referralDiscount}
+              onReferralDiscountChange={setReferralDiscount}
+              onNext={() => {
+                setError(null);
+                setCurrentStep(2);
+              }}
+              isSubmitting={isSubmitting}
+            />
+          )}
+
+          {currentStep === 2 && (
+            <Step2CustomerInfo
+              form={form}
+              onUpdateForm={handleUpdateForm}
+              preferredCourier={preferredCourier}
+              onPreferredCourierChange={setPreferredCourier}
+              paymentProviders={paymentProviders}
+              selectedPaymentProvider={selectedPaymentProvider}
+              onSelectPaymentProvider={setSelectedPaymentProvider}
+              onNext={() => {
+                setError(null);
+                setCurrentStep(3);
+              }}
+              onPrev={() => {
+                setError(null);
+                setCurrentStep(1);
+              }}
+              isSubmitting={isSubmitting}
+              error={error}
+              orderTotal={finalTotal}
+            />
+          )}
+
+          {currentStep === 3 && (
+            <Step3OrderReview
+              form={form}
+              customDeliveryMethod={preferredCourier}
+              selectedPaymentProvider={selectedPaymentProvider}
+              subtotal={subtotal}
+              deliveryFee={deliveryFee}
+              discountAmount={discountAmount}
+              taxAmount={taxAmount}
+              taxRate={taxRate}
+              taxName={taxName}
+              finalTotal={finalTotal}
+              onConfirm={handleConfirmOrder}
+              onBack={() => {
+                setError(null);
+                setCurrentStep(2);
+              }}
+              isSubmitting={isSubmitting}
+              error={error}
+            />
+          )}
+
+          {isSubmitting && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+              <div className="rounded-2xl bg-[var(--background-card)] border border-[var(--border)] px-6 py-5 flex items-center gap-3 shadow-xl">
+                <Loader2 className="animate-spin text-[var(--primary)]" size={20} />
+                <span className="text-sm font-medium text-[var(--foreground)]">
+                  Creating your order...
                 </span>
               </div>
-            )}
-          </div>
-        )}
-
-        {attempt?.flow === 'direct_push' && attempt.tan && !statusData?.isTerminal && (
-          <div className="mt-5 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
-            <p className="font-semibold">Approve on your phone</p>
-            <p className="mt-1">
-              Temporary Account Number (TAN):{' '}
-              <code className="rounded bg-white px-2 py-0.5 font-mono font-bold">
-                {attempt.tan}
-              </code>
-            </p>
-            <p className="mt-2 text-xs text-blue-800">
-              Checking settlement automatically every few seconds…
-            </p>
-          </div>
-        )}
-
-        {paymentStatus === 'paid' && (
-          <div className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-            Payment confirmed. Your order is settled.
-          </div>
-        )}
-
-        {paymentStatus === 'reversed' && (
-          <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            This payment was reversed. Please contact support before re-ordering.
-          </div>
-        )}
-
-        <div className="mt-6 flex flex-wrap gap-3">
-          {checkoutUrl && paymentStatus !== 'paid' && (
-            <a
-              href={checkoutUrl}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-neutral-800"
-            >
-              Continue to PayChangu
-            </a>
+            </div>
           )}
-
-          {!checkoutUrl && paymentStatus !== 'paid' && queryKey && (
-            <button
-              type="button"
-              disabled={isInitiating}
-              onClick={() => initiatePayment('paychangu')}
-              className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-            >
-              {isInitiating ? 'Starting PayChangu…' : 'Pay with PayChangu'}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => router.push('/account/orders')}
-            className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
-          >
-            View Orders
-          </button>
         </div>
-      </div>
-    </main>
-  );
-}
-
-export default function CheckoutPaymentPage() {
-  return (
-    <Suspense fallback={<div className="p-8 text-sm text-neutral-500">Loading payment…</div>}>
-      <PaymentHandoffContent />
-    </Suspense>
+      </main>
+      <Footer />
+    </>
   );
 }
