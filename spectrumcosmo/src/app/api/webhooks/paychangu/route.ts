@@ -1,43 +1,83 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { settlePaymentWebhook, verifyHmacSignature } from '@/lib/payments/ledger';
+import { verifyPayChanguTransaction } from '@/lib/payments/paychangu';
 
 export async function POST(req: NextRequest) {
   const rawBody = await req.text();
-  const signature = req.headers.get('signature') || req.headers.get('x-paychangu-signature');
-  const validSig = verifyHmacSignature(rawBody, signature, process.env.PAYCHANGU_WEBHOOK_SECRET);
+  const signature =
+    req.headers.get('signature') ||
+    req.headers.get('x-paychangu-signature');
 
-  if (!validSig) {
-    return NextResponse.json({ error: 'Invalid signature' }, { status: 401 });
+  const webhookSecret =
+    process.env.PAYCHANGU_WEBHOOK_SECRET || process.env.PAYCHANGU_SECRET_KEY;
+
+  const signatureValid = verifyHmacSignature(rawBody, signature, webhookSecret);
+  if (!signatureValid) {
+    return NextResponse.json({ error: 'Invalid PayChangu signature' }, { status: 401 });
   }
 
   let payload: any;
   try {
     payload = JSON.parse(rawBody);
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
   }
 
-  const data = payload?.data ?? payload;
-  const txRef = String(data?.tx_ref || data?.reference || '');
+  const data = payload?.data ?? payload ?? {};
+  const txRef = String(
+    data?.tx_ref ||
+      payload?.tx_ref ||
+      data?.reference ||
+      payload?.reference ||
+      ''
+  ).trim();
+
   if (!txRef) {
     return NextResponse.json({ error: 'Missing tx_ref' }, { status: 400 });
   }
 
-  const status = String(data?.status || payload?.event || '').toLowerCase();
-  const isPaid = status === 'success' || status === 'successful' || status === 'paid' || status === 'payment.success';
-  const eventKey = `paychangu:${txRef}:${status}:${data?.reference || data?.id || ''}`;
+  const eventType = String(
+    payload?.event_type || data?.event_type || payload?.event || 'webhook'
+  );
+  const chargeId = data?.charge_id ? String(data.charge_id) : null;
+
+  // Verify final state server-side for Standard/Checkout transactions
+  let isPaid = false;
+  let paidAmount: number | null =
+    data?.amount !== undefined && data?.amount !== null && data?.amount !== ''
+      ? Number(data.amount)
+      : null;
+  let paidCurrency: string | null = data?.currency ? String(data.currency) : null;
+  let providerReference: string | null =
+    data?.reference || chargeId || txRef;
+
+  if (!chargeId) {
+    const verified = await verifyPayChanguTransaction(txRef);
+    isPaid = verified.verified && verified.isPaid;
+    if (verified.amount !== null) paidAmount = verified.amount;
+    if (verified.currency) paidCurrency = verified.currency;
+    if (verified.reference) providerReference = verified.reference;
+  } else {
+    const rawStatus = String(data?.status || payload?.status || '').toLowerCase();
+    isPaid = rawStatus === 'success' || rawStatus === 'successful' || rawStatus === 'paid';
+  }
+
+  const eventKey = `paychangu:${txRef}:${eventType}:${chargeId || (isPaid ? 'paid' : 'update')}`;
 
   const result = await settlePaymentWebhook({
     provider: 'paychangu',
     eventKey,
     txRef,
-    providerReference: data?.reference ?? data?.id ?? null,
-    paidAmount: data?.amount !== undefined ? Number(data.amount) : null,
-    paidCurrency: data?.currency ?? null,
+    providerReference,
+    paidAmount: Number.isFinite(paidAmount as number) ? paidAmount : null,
+    paidCurrency,
     isPaid,
     signatureValid: true,
-    rawPayload: payload,
+    rawPayload: {
+      webhook: payload,
+      verifiedAt: new Date().toISOString(),
+    },
   });
 
-  return NextResponse.json({ received: true, ...result });
+  return NextResponse.json({ received: 'acknowledged', ...result });
 }
