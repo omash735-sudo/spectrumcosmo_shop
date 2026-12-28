@@ -1,214 +1,158 @@
-import { neon, neonConfig, NeonQueryFunction } from '@neondatabase/serverless';
+import { neon, neonConfig, Pool, NeonQueryFunction } from '@neondatabase/serverless';
 
 export type DatabaseClient = NeonQueryFunction<false, false>;
 
-export interface TransactionCallback<T> {
-  (client: DatabaseClient): Promise<T>;
+export interface TransactionClient {
+  query: (text: string, params?: any[]) => Promise<{ rows: any[] }>;
 }
 
 export interface DatabaseConfig {
   connectionString: string;
-  connectionTimeoutMs?: number;
   queryTimeoutMs?: number;
-  maxRetries?: number;
-  retryDelayMs?: number;
   enableQueryLogging?: boolean;
   slowQueryThresholdMs?: number;
 }
 
+function getConnectionString(): string {
+  return process.env.POSTGRES_URL || process.env.DATABASE_URL || '';
+}
+
 const DEFAULT_CONFIG: DatabaseConfig = {
-  connectionString: process.env.POSTGRES_URL || '',
-  connectionTimeoutMs: 10000,
+  connectionString: getConnectionString(),
   queryTimeoutMs: 30000,
-  maxRetries: 3,
-  retryDelayMs: 1000,
   enableQueryLogging: process.env.NODE_ENV === 'development',
   slowQueryThresholdMs: 1000,
 };
 
 neonConfig.poolQueryViaFetch = true;
 
-let sql: DatabaseClient | null = null;
+let sqlClient: DatabaseClient | null = null;
+let poolClient: Pool | null = null;
 let activeQueries = 0;
 let totalQueries = 0;
 
 export function getDb(): DatabaseClient {
-  if (!sql) {
-    if (!process.env.POSTGRES_URL) {
-      throw new Error('POSTGRES_URL environment variable is not set');
+  if (!sqlClient) {
+    const conn = getConnectionString();
+    if (!conn) {
+      throw new Error('POSTGRES_URL or DATABASE_URL environment variable is not set');
     }
-    sql = neon(process.env.POSTGRES_URL);
+    DEFAULT_CONFIG.connectionString = conn;
+    sqlClient = neon(conn);
   }
-  return sql;
+  return sqlClient;
 }
 
-export async function getDbAsync(): Promise<DatabaseClient> {
-  return getDb();
-}
-
-export async function executeQuery<T = any>(
-  queryFn: (client: DatabaseClient) => Promise<T[]>,
-  timeoutMs: number = DEFAULT_CONFIG.queryTimeoutMs!
-): Promise<T[]> {
-  const startTime = Date.now();
-  activeQueries++;
-  totalQueries++;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    setTimeout(() => reject(new Error(`Query timeout after ${timeoutMs}ms`)), timeoutMs);
-  });
-  const client = getDb();
-  const queryPromise = queryFn(client);
-  try {
-    const result = await Promise.race([queryPromise, timeoutPromise]);
-    const duration = Date.now() - startTime;
-    if (DEFAULT_CONFIG.enableQueryLogging && duration > (DEFAULT_CONFIG.slowQueryThresholdMs || 1000)) {
-      console.warn(`Slow query detected: ${duration}ms`);
+export function getPool(): Pool {
+  if (!poolClient) {
+    const conn = getConnectionString();
+    if (!conn) {
+      throw new Error('POSTGRES_URL or DATABASE_URL environment variable is not set');
     }
-    return result;
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Query failed';
-    console.error('Query execution error:', errorMessage);
-    throw new Error(errorMessage);
-  } finally {
-    activeQueries--;
+    DEFAULT_CONFIG.connectionString = conn;
+    poolClient = new Pool({ connectionString: conn });
   }
+  return poolClient;
 }
 
-export async function withTransaction<T>(callback: TransactionCallback<T>): Promise<T> {
-  const client = getDb();
+export async function withTransaction<T>(
+  callback: (client: TransactionClient) => Promise<T>
+): Promise<T> {
+  const pool = getPool();
+  const client = await pool.connect();
   try {
-    await client`BEGIN`;
+    await client.query('BEGIN');
     const result = await callback(client);
-    await client`COMMIT`;
+    await client.query('COMMIT');
     return result;
   } catch (err) {
-    await client`ROLLBACK`;
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback failure if connection already dropped
+    }
     throw err;
+  } finally {
+    client.release();
   }
 }
 
-export async function healthCheck(): Promise<{ status: 'healthy' | 'unhealthy'; latencyMs: number; error?: string }> {
-  const startTime = Date.now();
+export async function healthCheck(): Promise<{
+  status: 'healthy' | 'unhealthy';
+  latencyMs: number;
+  error?: string;
+}> {
+  const start = Date.now();
   try {
-    const client = getDb();
-    await client`SELECT 1 as connected`;
-    const latencyMs = Date.now() - startTime;
-    return { status: 'healthy', latencyMs };
+    const dbClient = getDb();
+    await dbClient`SELECT 1 as connected`;
+    return { status: 'healthy', latencyMs: Date.now() - start };
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-    return { status: 'unhealthy', latencyMs: Date.now() - startTime, error: errorMessage };
+    return {
+      status: 'unhealthy',
+      latencyMs: Date.now() - start,
+      error: err instanceof Error ? err.message : 'Unknown error',
+    };
   }
-}
-
-export function getPoolStatus() {
-  return {
-    isConnected: sql !== null,
-    hasError: false,
-    errorMessage: null,
-    activeQueries,
-    totalQueries,
-  };
-}
-
-export function getDbMetrics() {
-  return {
-    activeQueries,
-    totalQueries,
-    isConnected: sql !== null,
-    uptime: sql ? Date.now() - (global as any).dbStartTime || 0 : 0,
-  };
-}
-
-export function resetMetrics(): void {
-  activeQueries = 0;
-  totalQueries = 0;
-}
-
-export async function closeDb(): Promise<void> {
-  sql = null;
-}
-
-export function setupGracefulShutdown(): void {
-  (global as any).dbStartTime = Date.now();
-  process.on('SIGTERM', async () => {
-    console.log('Received SIGTERM, closing database connection...');
-    await closeDb();
-    process.exit(0);
-  });
-  process.on('SIGINT', async () => {
-    console.log('Received SIGINT, closing database connection...');
-    await closeDb();
-    process.exit(0);
-  });
 }
 
 export async function queryOne<T = any>(
   strings: TemplateStringsArray,
   ...values: any[]
 ): Promise<T | null> {
-  const startTime = Date.now();
-  const client = getDb();
-  const result = await client(strings, ...values);
-  if (DEFAULT_CONFIG.enableQueryLogging) {
-    const duration = Date.now() - startTime;
-    if (duration > (DEFAULT_CONFIG.slowQueryThresholdMs || 1000)) {
-      console.warn(`Slow queryOne detected: ${duration}ms`);
-    }
-  }
-  return (result as T[])[0] || null;
+  const rows = await queryMany<T>(strings, ...values);
+  return rows[0] ?? null;
 }
 
 export async function queryMany<T = any>(
   strings: TemplateStringsArray,
   ...values: any[]
 ): Promise<T[]> {
-  const startTime = Date.now();
-  const client = getDb();
-  const result = await client(strings, ...values);
-  if (DEFAULT_CONFIG.enableQueryLogging) {
-    const duration = Date.now() - startTime;
-    if (duration > (DEFAULT_CONFIG.slowQueryThresholdMs || 1000)) {
-      console.warn(`Slow queryMany detected: ${duration}ms, returned ${(result as T[]).length} rows`);
+  const start = Date.now();
+  activeQueries++;
+  totalQueries++;
+  try {
+    const dbClient = getDb();
+    const rows = (await dbClient(strings, ...values)) as T[];
+    const duration = Date.now() - start;
+    if (
+      DEFAULT_CONFIG.enableQueryLogging &&
+      duration > (DEFAULT_CONFIG.slowQueryThresholdMs ?? 1000)
+    ) {
+      console.warn(`Slow query: ${duration}ms`);
     }
+    return rows;
+  } finally {
+    activeQueries--;
   }
-  return result as T[];
-}
-
-export async function queryOneWithTx<T = any>(
-  client: DatabaseClient,
-  strings: TemplateStringsArray,
-  ...values: any[]
-): Promise<T | null> {
-  const result = await client(strings, ...values);
-  return (result as T[])[0] || null;
-}
-
-export async function queryManyWithTx<T = any>(
-  client: DatabaseClient,
-  strings: TemplateStringsArray,
-  ...values: any[]
-): Promise<T[]> {
-  const result = await client(strings, ...values);
-  return result as T[];
 }
 
 export async function queryAsArray<T = any>(
   strings: TemplateStringsArray,
   ...values: any[]
 ): Promise<T[]> {
-  const client = getDb();
-  const result = await client(strings, ...values);
-  return result as T[];
+  return queryMany<T>(strings, ...values);
 }
 
-export async function batchQuery<T = any>(
-  queries: Array<{ strings: TemplateStringsArray; values: any[] }>
-): Promise<T[][]> {
-  const client = getDb();
-  const results: T[][] = [];
-  for (const query of queries) {
-    const result = await client(query.strings, ...query.values);
-    results.push(result as T[]);
-  }
-  return results;
+export function getPoolStatus() {
+  return {
+    httpInitialized: sqlClient !== null,
+    poolInitialized: poolClient !== null,
+    activeQueries,
+    totalQueries,
+    hasConnectionString: Boolean(getConnectionString()),
+  };
 }
+
+export const db = {
+  get: getDb,
+  pool: getPool,
+  withTransaction,
+  queryOne,
+  queryMany,
+  queryAsArray,
+  healthCheck,
+  getPoolStatus,
+};
+
+export default db;
