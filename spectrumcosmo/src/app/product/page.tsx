@@ -62,6 +62,67 @@ interface DbReview {
   created_at: Date;
 }
 
+function ProductDetailSkeleton() {
+  return (
+    <div className="min-h-screen bg-[var(--background)]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-10">
+        <div className="h-5 w-36 rounded bg-[var(--background-secondary)] animate-pulse mb-4 sm:mb-6" />
+
+        <div className="grid lg:grid-cols-2 gap-6 sm:gap-10 lg:gap-16">
+          <div className="space-y-3">
+            <div className="h-[300px] sm:h-[400px] lg:h-[550px] rounded-xl sm:rounded-2xl bg-[var(--background-secondary)] border border-[var(--border)] animate-pulse" />
+            <div className="flex gap-2">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg bg-[var(--background-secondary)] border border-[var(--border)] animate-pulse shrink-0"
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4 sm:space-y-5">
+            <div className="h-9 sm:h-11 w-3/4 rounded-lg bg-[var(--background-secondary)] animate-pulse" />
+            <div className="h-5 w-44 rounded bg-[var(--background-secondary)] animate-pulse" />
+            <div className="h-9 w-36 rounded-lg bg-[var(--background-secondary)] animate-pulse" />
+
+            <div className="space-y-2 pt-1">
+              <div className="h-4 w-full rounded bg-[var(--background-secondary)] animate-pulse" />
+              <div className="h-4 w-5/6 rounded bg-[var(--background-secondary)] animate-pulse" />
+            </div>
+
+            <div className="space-y-2 pt-2">
+              <div className="h-4 w-14 rounded bg-[var(--background-secondary)] animate-pulse" />
+              <div className="flex gap-2">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="h-10 w-14 rounded-lg bg-[var(--background-secondary)] border border-[var(--border)] animate-pulse"
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 pt-3">
+              <div className="h-12 flex-1 rounded-xl bg-[var(--background-secondary)] animate-pulse" />
+              <div className="h-12 w-full sm:w-32 rounded-xl bg-[var(--background-secondary)] border border-[var(--border)] animate-pulse" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-[var(--background-secondary)]">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-4 w-full rounded bg-[var(--background-card)] animate-pulse"
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ProductDetailContent() {
   const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
   const searchParams = useSearchParams();
@@ -115,7 +176,6 @@ function ProductDetailContent() {
     fetchData();
   }, [id, router, API_BASE]);
 
-  // Load wishlist state from localStorage
   useEffect(() => {
     if (!id) return;
     try {
@@ -126,7 +186,6 @@ function ProductDetailContent() {
     }
   }, [id]);
 
-  // Keep selectedVariant synced with size/color selections
   useEffect(() => {
     if (variants.length === 0) return;
     const match =
@@ -226,13 +285,7 @@ function ProductDetailContent() {
     setCurrentImageIndex((prev) => (prev - 1 + displayImages.length) % displayImages.length);
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[var(--background)] flex items-center justify-center">
-        <div className="w-8 h-8 border-3 border-[var(--border)] border-t-[var(--primary)] rounded-full animate-spin" />
-      </div>
-    );
-  }
+  if (loading) return <ProductDetailSkeleton />;
 
   if (!product) {
     return (
@@ -298,7 +351,7 @@ function ProductDetailContent() {
   return (
     <>
       <ProductViewTracker product={productForTracking} />
-      <main className="min-h-screen bg-[var(--background)]">
+      <div className="min-h-screen bg-[var(--background)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-10">
           <div className="mb-4 sm:mb-6">
             <Link
@@ -631,7 +684,7 @@ function ProductDetailContent() {
             </div>
           )}
         </div>
-      </main>
+      </div>
       <ContinueShopping />
     </>
   );
@@ -639,13 +692,7 @@ function ProductDetailContent() {
 
 export default function ProductDetailPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-[var(--background)] flex items-center justify-center">
-          <div className="w-8 h-8 border-3 border-[var(--border)] border-t-[var(--primary)] rounded-full animate-spin" />
-        </div>
-      }
-    >
+    <Suspense fallback={<ProductDetailSkeleton />}>
       <ProductDetailContent />
     </Suspense>
   );
