@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getAdminFromRequest } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 interface ActiveUser {
   session_id: string;
@@ -19,24 +20,43 @@ interface ActiveUser {
 }
 
 export async function GET(req: NextRequest) {
-  const admin = getAdminFromRequest(req);
+  const admin = await getAdminFromCookies();
   if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const encoder = new TextEncoder();
-  let interval: NodeJS.Timeout | null = null;
+  let interval: ReturnType<typeof setInterval> | null = null;
   let isClosed = false;
 
   const stream = new ReadableStream({
     async start(controller) {
-      const fetchActiveUsers = async () => {
+      const cleanup = () => {
         if (isClosed) return;
+        isClosed = true;
+        if (interval) {
+          clearInterval(interval);
+          interval = null;
+        }
+        try {
+          controller.close();
+        } catch {
+          // Stream may already be closed by runtime or client abort
+        }
+      };
+
+      req.signal.addEventListener('abort', cleanup, { once: true });
+
+      const fetchActiveUsers = async () => {
+        if (isClosed || req.signal.aborted) {
+          cleanup();
+          return;
+        }
 
         try {
           const sql = getDb();
           const result = await sql`
-            SELECT 
+            SELECT
               us.session_id,
               us.user_id,
               u.name as user_name,
@@ -46,12 +66,12 @@ export async function GET(req: NextRequest) {
               us.ip_address,
               us.visited_at as last_seen,
               EXTRACT(EPOCH FROM (NOW() - us.visited_at)) as seconds_ago,
-              CASE 
+              CASE
                 WHEN us.user_agent ILIKE '%Mobile%' THEN 'Mobile'
                 WHEN us.user_agent ILIKE '%Tablet%' THEN 'Tablet'
                 ELSE 'Desktop'
               END as device_type,
-              CASE 
+              CASE
                 WHEN us.user_agent ILIKE '%Chrome%' THEN 'Chrome'
                 WHEN us.user_agent ILIKE '%Firefox%' THEN 'Firefox'
                 WHEN us.user_agent ILIKE '%Safari%' THEN 'Safari'
@@ -65,40 +85,44 @@ export async function GET(req: NextRequest) {
             LIMIT 200
           `;
 
-          const activeUsers = result as ActiveUser[];
+          if (isClosed || req.signal.aborted) return;
 
-          const data = {
+          const activeUsers = result as ActiveUser[];
+          const payload = {
             count: activeUsers.length,
             users: activeUsers,
             timestamp: new Date().toISOString(),
           };
 
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
         } catch (err) {
           console.error('SSE fetch error:', err);
-          if (!isClosed) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: 'Failed to fetch active users' })}\n\n`));
+          if (!isClosed && !req.signal.aborted) {
+            try {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ error: 'Failed to fetch active users' })}\n\n`
+                )
+              );
+            } catch {
+              cleanup();
+            }
           }
         }
       };
 
       await fetchActiveUsers();
 
-      interval = setInterval(fetchActiveUsers, 10000);
-
-      const cleanup = () => {
-        if (interval) {
-          clearInterval(interval);
-          interval = null;
-        }
-        isClosed = true;
-      };
-
-      const originalClose = controller.close.bind(controller);
-      controller.close = () => {
-        cleanup();
-        originalClose();
-      };
+      if (!isClosed && !req.signal.aborted) {
+        interval = setInterval(fetchActiveUsers, 10000);
+      }
+    },
+    cancel() {
+      isClosed = true;
+      if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
     },
   });
 
