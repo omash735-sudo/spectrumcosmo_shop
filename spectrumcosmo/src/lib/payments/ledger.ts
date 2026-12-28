@@ -2,35 +2,66 @@ import crypto from 'crypto';
 import { getDb, withTransaction } from '@/lib/db';
 
 export type PaymentProviderKey = 'paychangu' | 'onekhusa';
+export type PaymentFlowKey = 'hosted' | 'direct_push';
+
+export async function findPaymentAttemptByIdempotencyKey(idempotencyKey: string) {
+  const sql = getDb();
+  const rows = await sql`
+    SELECT *
+    FROM payment_attempts
+    WHERE idempotency_key = ${idempotencyKey}
+    LIMIT 1
+  `;
+  return rows[0] ?? null;
+}
 
 export async function createPaymentAttempt(params: {
   orderId: string;
   txRef: string;
   provider: PaymentProviderKey;
+  flow?: PaymentFlowKey;
   paymentKind?: 'full' | 'deposit' | 'balance';
   amount: number;
   currency: string;
   checkoutUrl?: string | null;
   providerReference?: string | null;
+  tan?: string | null;
+  idempotencyKey?: string | null;
   rawInitResponse?: unknown;
 }) {
   const sql = getDb();
   const rows = await sql`
     INSERT INTO payment_attempts (
-      order_id, tx_ref, provider, payment_kind, amount, currency,
-      status, checkout_url, provider_reference, raw_init_response
+      order_id,
+      tx_ref,
+      provider,
+      flow,
+      payment_kind,
+      amount,
+      currency,
+      status,
+      checkout_url,
+      provider_reference,
+      tan,
+      idempotency_key,
+      raw_init_response
     ) VALUES (
       ${params.orderId}::uuid,
       ${params.txRef},
       ${params.provider},
+      ${params.flow ?? 'hosted'},
       ${params.paymentKind ?? 'full'},
       ${params.amount},
       ${params.currency},
       'pending',
       ${params.checkoutUrl ?? null},
       ${params.providerReference ?? null},
+      ${params.tan ?? null},
+      ${params.idempotencyKey ?? null},
       ${JSON.stringify(params.rawInitResponse ?? {})}::jsonb
     )
+    ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL
+    DO UPDATE SET updated_at = payment_attempts.updated_at
     RETURNING *
   `;
   return rows[0];
