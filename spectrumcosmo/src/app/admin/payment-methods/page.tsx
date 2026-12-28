@@ -1,7 +1,6 @@
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Metadata } from 'next';
-import { verifyToken } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { PaymentMethod } from '@/types/payment';
 import { Plus, Eye, EyeOff, Trash2, AlertCircle, CreditCard, Wallet, Building2, Coins } from 'lucide-react';
@@ -28,36 +27,14 @@ const typeLabels: Record<string, string> = {
   card: 'Card Payment',
 };
 
-function PaymentMethodsSkeleton() {
-  return (
-    <div className="space-y-8 animate-pulse">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="h-8 bg-[var(--background-secondary)] rounded w-48" />
-          <div className="h-4 bg-[var(--background-secondary)] rounded w-64 mt-1" />
-        </div>
-      </div>
-      <div className="bg-[var(--background-card)] rounded-xl border border-[var(--border)] p-6">
-        <div className="h-6 bg-[var(--background-secondary)] rounded w-32 mb-4" />
-        <div className="space-y-4">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-12 bg-[var(--background-secondary)] rounded" />
-          ))}
-        </div>
-      </div>
-      <div className="bg-[var(--background-card)] rounded-xl border border-[var(--border)] p-6">
-        <div className="h-6 bg-[var(--background-secondary)] rounded w-32 mb-4" />
-        <div className="space-y-3">
-          {[...Array(3)].map((_, i) => (
-            <div key={i} className="h-16 bg-[var(--background-secondary)] rounded" />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 async function toggleMethod(id: string): Promise<void> {
+  'use server';
+
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    redirect('/admin/login');
+  }
+
   const sql = getDb();
 
   const [method] = await sql`
@@ -76,6 +53,13 @@ async function toggleMethod(id: string): Promise<void> {
 }
 
 async function deleteMethod(id: string): Promise<void> {
+  'use server';
+
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    redirect('/admin/login');
+  }
+
   const sql = getDb();
 
   await sql`
@@ -86,10 +70,8 @@ async function deleteMethod(id: string): Promise<void> {
 }
 
 export default async function PaymentMethodsPage() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_token')?.value;
-
-  if (!token || !verifyToken(token)) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     redirect('/admin/login');
   }
 
@@ -186,10 +168,10 @@ export default async function PaymentMethodsPage() {
                             <td className="px-4 sm:px-6 py-3 sm:py-4">
                               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                                 {method.logo_url ? (
-                                  <img 
-                                    src={method.logo_url} 
-                                    alt={method.name} 
-                                    className="w-6 h-6 sm:w-7 sm:h-7 object-contain flex-shrink-0" 
+                                  <img
+                                    src={method.logo_url}
+                                    alt={method.name}
+                                    className="w-6 h-6 sm:w-7 sm:h-7 object-contain flex-shrink-0"
                                   />
                                 ) : (
                                   <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-orange-50 dark:bg-orange-950/30 flex items-center justify-center flex-shrink-0">
