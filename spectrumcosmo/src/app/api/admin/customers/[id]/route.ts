@@ -1,11 +1,20 @@
 // app/api/admin/customers/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/auth'
+import { getAdminFromCookies } from '@/lib/auth'
 import { getDb } from '@/lib/db'
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authError = requireAdmin(req)
-  if (authError) return authError
+export const dynamic = 'force-dynamic'
+
+function unauthorized() {
+  return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+}
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const admin = await getAdminFromCookies()
+  if (!admin) return unauthorized()
 
   const sql = getDb()
   const { id } = await params
@@ -43,9 +52,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   return NextResponse.json({ user, orders, topProducts })
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authError = requireAdmin(req)
-  if (authError) return authError
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const admin = await getAdminFromCookies()
+  if (!admin) return unauthorized()
 
   const { status } = await req.json()
   if (!['active', 'frozen', 'banned'].includes(status)) {
@@ -61,23 +73,22 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   return NextResponse.json({ success: true })
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const authError = requireAdmin(req)
-  if (authError) return authError
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const admin = await getAdminFromCookies()
+  if (!admin) return unauthorized()
 
   const sql = getDb()
   const { id } = await params
 
-  
   await sql`DELETE FROM email_verifications WHERE user_id = ${id}`
   await sql`DELETE FROM newsletter_subscriptions WHERE user_id = ${id}`
   await sql`DELETE FROM password_reset_tokens WHERE user_id = ${id}`
 
-  
   await sql`DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE user_id = ${id})`
- 
   await sql`DELETE FROM orders WHERE user_id = ${id}`
-
 
   await sql`DELETE FROM users WHERE id = ${id}`
 
