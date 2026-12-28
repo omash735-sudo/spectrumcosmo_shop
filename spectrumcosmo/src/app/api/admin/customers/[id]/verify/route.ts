@@ -1,19 +1,26 @@
 // app/api/admin/customers/[id]/verify/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { requireAdmin } from '@/lib/auth'
+import { getAdminFromCookies } from '@/lib/auth'
 import { getDb } from '@/lib/db'
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export const dynamic = 'force-dynamic'
+
+export async function POST(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   try {
-    const authError = requireAdmin(req)
-    if (authError) return authError
+    const admin = await getAdminFromCookies()
+    if (!admin) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     const sql = getDb()
     const { id } = await params
 
     const [user] = await sql`
       SELECT id, email_verified
-      FROM users 
+      FROM users
       WHERE id = ${id} AND deleted_at IS NULL
     `
 
@@ -26,18 +33,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     await sql`
-      UPDATE users 
+      UPDATE users
       SET email_verified = TRUE, email_verified_at = NOW()
       WHERE id = ${id}
     `
 
     await sql`DELETE FROM email_verifications WHERE user_id = ${id}`
 
-    return NextResponse.json({ 
-      success: true, 
-      message: 'User verified successfully' 
+    return NextResponse.json({
+      success: true,
+      message: 'User verified successfully',
     })
-    
   } catch (error) {
     console.error('Error in manual verify:', error)
     return NextResponse.json(
