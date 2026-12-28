@@ -1,43 +1,46 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { queryMany } from '@/lib/db';
 
-export async function GET(req: NextRequest) {
-  const authError = await requireAdmin(req);
-  if (authError) return authError;
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     // If you have a carts table, use it. If not, estimate from sessions.
-    // Check if carts table exists
     let cartData;
     try {
       cartData = await queryMany`
-        SELECT 
+        SELECT
           COUNT(*) as total_carts,
           COUNT(CASE WHEN status = 'abandoned' THEN 1 END) as abandoned_carts,
           COUNT(CASE WHEN status = 'completed' THEN 1 END) as completed_carts
-        FROM carts 
+        FROM carts
         WHERE created_at >= NOW() - INTERVAL '30 days'
       `;
     } catch {
       // If no carts table, use orders + sessions as proxy
       const [sessionData] = await queryMany`
         SELECT COUNT(DISTINCT session_id) as total_sessions
-        FROM user_sessions 
+        FROM user_sessions
         WHERE created_at >= NOW() - INTERVAL '30 days'
       `;
-      
+
       const [orderData] = await queryMany`
         SELECT COUNT(*) as completed_orders
-        FROM orders 
+        FROM orders
         WHERE created_at >= NOW() - INTERVAL '30 days'
           AND status NOT IN ('cancelled', 'declined')
       `;
-      
+
       const totalSessions = Number(sessionData?.total_sessions || 0);
       const completedOrders = Number(orderData?.completed_orders || 0);
       const abandoned = Math.max(0, totalSessions - completedOrders);
-      
+
       return NextResponse.json({
         abandonment_rate: totalSessions > 0 ? ((abandoned / totalSessions) * 100).toFixed(1) : 0,
         abandoned_carts: abandoned,
