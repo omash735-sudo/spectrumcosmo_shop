@@ -1,11 +1,15 @@
 // app/api/admin/newsletter/preview-count/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+
 export async function POST(req: NextRequest) {
-  const authError = await requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const body = await req.json();
@@ -21,54 +25,48 @@ export async function POST(req: NextRequest) {
     let count = 0;
 
     if (audience === 'all') {
-      // Get all confirmed subscribers
       const [result] = await sql`
         SELECT COUNT(*) as count FROM subscribers WHERE status = 'confirmed'
       `;
       count = Number(result?.count) || 0;
     } else if (audience === 'active') {
-      // Get active subscribers (last 90 days)
       const [result] = await sql`
-        SELECT COUNT(*) as count FROM subscribers 
+        SELECT COUNT(*) as count FROM subscribers
         WHERE status = 'confirmed' AND confirmed_at > NOW() - INTERVAL '90 days'
       `;
       count = Number(result?.count) || 0;
     } else if (audience === 'segment') {
-      // Build conditions for segment filtering
-      let conditions: string[] = [];
-      let query = `SELECT COUNT(*) as count FROM subscribers WHERE status = 'confirmed'`;
+      const topics: string[] = Array.isArray(topicFilters) ? topicFilters : [];
+      const hasTopics = topics.length > 0;
+      const hasFrequency = typeof frequencyFilter === 'string' && frequencyFilter.length > 0;
+      const hasPromotions = typeof promotionsFilter === 'boolean';
 
-      if (topicFilters && topicFilters.length > 0) {
-        // Check if preferences contains the topics
-        const topicConditions = topicFilters.map((t: string) => 
-          `preferences->>'topics' LIKE '%${t}%'`
-        ).join(' OR ');
-        conditions.push(`(${topicConditions})`);
-      }
-
-      if (frequencyFilter) {
-        conditions.push(`preferences->>'frequency' = '${frequencyFilter}'`);
-      }
-
-      if (promotionsFilter !== null) {
-        conditions.push(`(preferences->>'promotions')::boolean = ${promotionsFilter}`);
-      }
-
-      if (conditions.length > 0) {
-        query += ` AND ${conditions.join(' AND ')}`;
-      }
-
-      // Execute the query using tagged template
       const [result] = await sql`
-        SELECT COUNT(*) as count FROM subscribers 
-        WHERE status = 'confirmed' 
-        AND (${conditions.length > 0 ? conditions.join(' AND ') : '1=1'})
+        SELECT COUNT(*) as count
+        FROM subscribers
+        WHERE status = 'confirmed'
+          AND (
+            ${!hasTopics}
+            OR EXISTS (
+              SELECT 1
+              FROM unnest(${topics}::text[]) AS topic
+              WHERE COALESCE(preferences->>'topics', '') ILIKE ('%' || topic || '%')
+            )
+          )
+          AND (
+            ${!hasFrequency}
+            OR preferences->>'frequency' = ${frequencyFilter ?? null}
+          )
+          AND (
+            ${!hasPromotions}
+            OR (preferences->>'promotions')::boolean = ${promotionsFilter ?? null}
+          )
       `;
       count = Number(result?.count) || 0;
     }
 
     return NextResponse.json({
-      count: count,
+      count,
       total: Number(totalResult?.total) || 0,
     });
   } catch (error) {
