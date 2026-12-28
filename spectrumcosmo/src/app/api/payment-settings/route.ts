@@ -1,7 +1,8 @@
-// app/api/payment-settings/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryOne } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 interface PaymentSettings {
   automatic_enabled: boolean;
@@ -11,8 +12,8 @@ interface PaymentSettings {
 export async function GET() {
   try {
     const settings = await queryOne<PaymentSettings>`
-      SELECT automatic_enabled, manual_enabled 
-      FROM payment_settings 
+      SELECT automatic_enabled, manual_enabled
+      FROM payment_settings
       LIMIT 1
     `;
 
@@ -20,16 +21,21 @@ export async function GET() {
     return NextResponse.json(settings || defaultSettings);
   } catch (err) {
     console.error('Failed to fetch payment settings:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
+    const errorMessage =
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { automatic_enabled, manual_enabled } = await req.json();
@@ -48,9 +54,12 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('Failed to update payment settings:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
+    const errorMessage =
+      process.env.NODE_ENV === 'production'
+        ? 'Internal server error'
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }
