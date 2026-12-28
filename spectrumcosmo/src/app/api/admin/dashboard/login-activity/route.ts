@@ -1,14 +1,18 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { queryMany } from '@/lib/db';
 
-export async function GET(req: NextRequest) {
-  const authError = await requireAdmin(req);
-  if (authError) return authError;
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const loginActivities = await queryMany`
-      SELECT 
+      SELECT
         endpoint,
         method,
         status,
@@ -16,12 +20,12 @@ export async function GET(req: NextRequest) {
         created_at as timestamp,
         ip_address,
         user_agent
-      FROM api_logs 
+      FROM api_logs
       WHERE endpoint = '/api/auth/login'
-      ORDER BY created_at DESC 
+      ORDER BY created_at DESC
       LIMIT 50
     `;
-    
+
     return NextResponse.json(loginActivities);
   } catch (err) {
     console.error('Login activity error:', err);
