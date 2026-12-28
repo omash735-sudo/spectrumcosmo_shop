@@ -1,12 +1,11 @@
 export const revalidate = 60;
 
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Metadata } from 'next';
-import { verifyToken } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import NewsletterClient from '@/components/admin/NewsletterClient';
-import { AlertCircle, RefreshCw, Plus, Mail, Package } from 'lucide-react';
+import { AlertCircle, RefreshCw, Plus, Mail } from 'lucide-react';
 import Link from 'next/link';
 
 type CampaignStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
@@ -217,10 +216,8 @@ async function getNewsletterStats(sql: any): Promise<StatData> {
 }
 
 export default async function AdminNewsletterPage() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_token')?.value;
-
-  if (!token || !verifyToken(token)) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     redirect('/admin/login');
   }
 
@@ -310,13 +307,13 @@ export default async function AdminNewsletterPage() {
               >
                 Return to Dashboard
               </Link>
-              <button
-                onClick={() => window.location.reload()}
+              <Link
+                href="/admin/newsletter"
                 className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition text-sm min-h-[44px]"
               >
                 <RefreshCw size={14} />
                 Try Again
-              </button>
+              </Link>
             </div>
           </div>
         ) : stats ? (
