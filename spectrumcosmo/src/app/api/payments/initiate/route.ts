@@ -2,14 +2,32 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getDb } from '@/lib/db';
 import { createPaymentAttempt, PaymentProviderKey } from '@/lib/payments/ledger';
+import { initiateOneKhusaPayment, OneKhusaFlow } from '@/lib/payments/onekhusa';
 
 export async function POST(req: NextRequest) {
   try {
-    const { orderId, provider, paymentKind = 'full' } = await req.json();
+    const body = await req.json();
+    const {
+      orderId,
+      provider,
+      paymentKind = 'full',
+      oneKhusaFlow = 'hosted',
+      connectorId = null,
+      phoneNumber = null,
+    } = body;
+
     const providerKey = provider as PaymentProviderKey;
+    const flow: OneKhusaFlow = oneKhusaFlow === 'direct_push' ? 'direct_push' : 'hosted';
 
     if (!orderId || (providerKey !== 'paychangu' && providerKey !== 'onekhusa')) {
       return NextResponse.json({ error: 'Valid orderId and provider are required' }, { status: 400 });
+    }
+
+    if (providerKey === 'onekhusa' && flow === 'direct_push' && !connectorId) {
+      return NextResponse.json(
+        { error: 'connectorId is required for OneKhusa direct_push flow' },
+        { status: 400 }
+      );
     }
 
     const sql = getDb();
@@ -33,11 +51,12 @@ export async function POST(req: NextRequest) {
       paymentKind === 'deposit' ? Number((baseAmount * 0.5).toFixed(2)) : baseAmount;
 
     const txRef = order.tx_ref || `SC-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.shop';
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.shop').replace(/\/$/, '');
     const currency = order.currency || 'MWK';
 
     let checkoutUrl: string | null = null;
     let providerReference: string | null = null;
+    let tan: string | null = null;
     let rawInit: unknown = null;
 
     if (providerKey === 'paychangu') {
@@ -76,35 +95,27 @@ export async function POST(req: NextRequest) {
       checkoutUrl = (rawInit as any)?.data?.checkout_url ?? null;
       providerReference = (rawInit as any)?.data?.ref_id ?? txRef;
     } else {
-      const apiKey = process.env.ONEKHUSA_API_KEY;
-      const baseUrl = process.env.ONEKHUSA_API_BASE_URL;
-      if (!apiKey || !baseUrl) {
-        return NextResponse.json({ error: 'OneKhusa is not configured' }, { status: 500 });
-      }
+      const idempotencyKey = `ok-${order.id}-${paymentKind}-${flow}-${txRef}`;
+      const targetPhone = phoneNumber || order.phone_number;
 
-      const res = await fetch(`${baseUrl.replace(/\/$/, '')}/payments/initiate`, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          reference: txRef,
-          amount: chargeAmount,
-          currency,
-          phone_number: order.phone_number,
-          callback_url: `${appUrl}/api/webhooks/onekhusa`,
-          return_url: `${appUrl}/checkout/payment?orderId=${order.id}&tx_ref=${txRef}`,
-        }),
+      const okResult = await initiateOneKhusaPayment({
+        flow,
+        reference: txRef,
+        amount: chargeAmount,
+        currency,
+        phoneNumber: targetPhone,
+        connectorId,
+        callbackUrl: `${appUrl}/api/webhooks/onekhusa`,
+        returnUrl: `${appUrl}/checkout/payment?orderId=${order.id}&tx_ref=${txRef}&status=success`,
+        cancelUrl: `${appUrl}/checkout/payment?orderId=${order.id}&tx_ref=${txRef}&status=failed`,
+        description: `SpectrumCosmo Order #${order.order_number} (${paymentKind})`,
+        idempotencyKey,
       });
 
-      rawInit = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        return NextResponse.json({ error: 'OneKhusa initiation failed', details: rawInit }, { status: 502 });
-      }
-      checkoutUrl = (rawInit as any)?.checkout_url ?? (rawInit as any)?.data?.checkout_url ?? null;
-      providerReference = (rawInit as any)?.reference ?? (rawInit as any)?.id ?? txRef;
+      checkoutUrl = okResult.checkoutUrl;
+      providerReference = okResult.providerReference;
+      tan = okResult.tan;
+      rawInit = okResult.rawResponse;
     }
 
     await sql`UPDATE orders SET tx_ref = ${txRef} WHERE id = ${order.id}::uuid`;
@@ -118,18 +129,28 @@ export async function POST(req: NextRequest) {
       currency,
       checkoutUrl,
       providerReference,
-      rawInitResponse: rawInit,
+      rawInitResponse: {
+        flow: providerKey === 'onekhusa' ? flow : 'hosted',
+        tan,
+        response: rawInit,
+      },
     });
 
     return NextResponse.json({
       attemptId: attempt.id,
       txRef,
       checkoutUrl,
+      tan,
+      flow: providerKey === 'onekhusa' ? flow : 'hosted',
       amount: chargeAmount,
       currency,
     });
   } catch (err) {
+    const details = (err as any)?.details;
     console.error('Payment initiate error:', err);
-    return NextResponse.json({ error: 'Failed to initiate payment' }, { status: 500 });
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Failed to initiate payment', details },
+      { status: 502 }
+    );
   }
 }
