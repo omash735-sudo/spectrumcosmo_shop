@@ -1,8 +1,10 @@
 // app/api/admin/inventory/update-stock/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { sendStockAlertEmail } from '@/lib/email/stockAlerts';
+
+export const dynamic = 'force-dynamic';
 
 const ALERT_COOLDOWN_HOURS = {
   low: 6,
@@ -27,7 +29,7 @@ async function shouldSendAlert(sql: any, productId: string, alertType: string): 
   const cutoff = new Date(Date.now() - cooldownHours * 60 * 60 * 1000);
 
   const [recentAlert] = await sql`
-    SELECT id FROM stock_alerts 
+    SELECT id FROM stock_alerts
     WHERE product_id = ${productId}
       AND alert_type = ${alertType}
       AND sent_at > ${cutoff.toISOString()}
@@ -39,35 +41,42 @@ async function shouldSendAlert(sql: any, productId: string, alertType: string): 
 }
 
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
-    const { productId, newStock, reason, adminId } = await req.json();
-    
-    if (!productId || newStock === undefined) {
-      return NextResponse.json({ error: 'Product ID and new stock value required' }, { status: 400 });
+    const { productId, newStock } = await req.json();
+
+    if (!productId || typeof newStock !== 'number' || Number.isNaN(newStock) || newStock < 0) {
+      return NextResponse.json(
+        { error: 'Valid product ID and non-negative stock value are required' },
+        { status: 400 }
+      );
     }
-    
+
     const sql = getDb();
-    
+
     const [product] = await sql`
-      SELECT name, stock_quantity, low_stock_threshold FROM products WHERE id = ${productId}
+      SELECT name, stock_quantity, low_stock_threshold
+      FROM products
+      WHERE id = ${productId}
     `;
-    
+
     if (!product) {
       return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     }
-    
+
     const previousStock = product.stock_quantity;
-    const threshold = product.low_stock_threshold || 5;
-    
+    const threshold = product.low_stock_threshold ?? 5;
+
     await sql`
-      UPDATE products 
+      UPDATE products
       SET stock_quantity = ${newStock}, updated_at = NOW()
       WHERE id = ${productId}
     `;
-    
+
     let alertType: 'low' | 'critical' | 'out' | null = null;
     if (newStock === 0) {
       alertType = 'out';
@@ -76,34 +85,40 @@ export async function POST(req: NextRequest) {
     } else if (newStock <= threshold) {
       alertType = 'low';
     }
-    
-    if (alertType && await shouldSendAlert(sql, productId, alertType)) {
+
+    let alertSent = false;
+
+    if (alertType && (await shouldSendAlert(sql, productId, alertType))) {
       const adminEmails = await getAdminEmails(sql, alertType);
-      
+
       if (adminEmails.length > 0) {
-        await sendStockAlertEmail({
-          productName: product.name,
-          currentStock: newStock,
-          threshold,
-          alertType,
-          productUrl: `${process.env.NEXT_PUBLIC_APP_URL}/admin/products/${productId}`,
-        }, adminEmails);
+        await sendStockAlertEmail(
+          {
+            productName: product.name,
+            currentStock: newStock,
+            threshold,
+            alertType,
+            productUrl: `${process.env.NEXT_PUBLIC_APP_URL}/admin/products/${productId}`,
+          },
+          adminEmails
+        );
       }
-      
+
       await sql`
         INSERT INTO stock_alerts (product_id, alert_type, current_stock, threshold)
         VALUES (${productId}, ${alertType}, ${newStock}, ${threshold})
       `;
+      alertSent = true;
     }
-    
-    return NextResponse.json({ 
-      success: true, 
-      previousStock, 
-      newStock, 
-      alertSent: alertType !== null 
+
+    return NextResponse.json({
+      success: true,
+      previousStock,
+      newStock,
+      alertSent,
     });
-  } catch (err: any) {
+  } catch (err) {
     console.error('Stock update error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update stock' }, { status: 500 });
   }
 }
