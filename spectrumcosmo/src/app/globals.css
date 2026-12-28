@@ -5,38 +5,19 @@
 /* ============================================
    FONT VARIABLES
    ============================================
-   The four custom fonts (Anton, Kanit, Bangers,
-   Black Han Sans) are registered by next/font in
-   app/layout.tsx and exposed as CSS variables on
-   the <html> element:
-
-     --font-anton
-     --font-kanit
-     --font-bangers
-     --font-black-han-sans
-
-   We do NOT redefine those here — that would create
-   a self-referential variable. Instead we compose
-   them into stack aliases used across the app.
+   app/layout.tsx sets --font-inter on <html> and
+   aliases legacy font vars to Inter for clean
+   e-commerce typography across all components.
    ============================================ */
 
 :root {
-  /* ---- Primary UI stack: body, nav, buttons, forms, prices ---- */
-  --font-body: var(--font-kanit), -apple-system, BlinkMacSystemFont,
+  --font-body: var(--font-inter), -apple-system, BlinkMacSystemFont,
     "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-
-  /* Semantic alias so components can ask for "the UI font" */
   --font-ui: var(--font-body);
-
-  /* ---- Display stack: reserved for h1 / hero only ---- */
-  --font-display: var(--font-anton), var(--font-kanit), sans-serif;
-
-  /* ---- Promo stack: opt-in accent, never automatic ---- */
-  --font-promo: var(--font-bangers), var(--font-anton), cursive;
-
-  /* ---- Legacy aliases (kept so existing classNames don't break) ---- */
+  --font-display: var(--font-body);
+  --font-promo: var(--font-body);
   --font-heading: var(--font-body);
-  --font-black-han: var(--font-black-han-sans), sans-serif;
+  --font-black-han: var(--font-body);
 
   /* ===== LIGHT MODE TOKENS (active) ===== */
   --background: #ffffff;
@@ -54,9 +35,7 @@
   --header-height: 80px;
 }
 
-/* ===== DARK MODE TOKENS =====
-   Kept intact for future re-enable.
-   Currently neutralized by the "LIGHT MODE LOCK" block below. */
+/* ===== DARK MODE TOKENS (kept intact for future re-enable) ===== */
 .dark {
   --background: #111111;
   --background-secondary: #1B1B1B;
@@ -73,14 +52,6 @@
 
 /* ============================================
    TEMPORARY LIGHT MODE LOCK
-   ============================================
-   Dark mode is intentionally disabled for now.
-   This block overrides the tokens above whenever
-   .dark is present, so the UI stays light even if
-   the .dark class gets applied by the theme system.
-
-   TO RE-ENABLE DARK MODE LATER:
-     Delete this entire block. Nothing else needs to change.
    ============================================ */
 :root,
 .dark {
@@ -101,7 +72,9 @@
 /* ============================================
    BASE
    ============================================ */
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -119,6 +92,7 @@ body {
   font-weight: 400;
   line-height: 1.5;
   letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -127,39 +101,30 @@ body {
 
 /* ============================================
    TYPOGRAPHY — clean, e-commerce readable
-   ============================================
-   Default: everything inherits the UI font (Kanit).
-   Only h1 uses the display font by default. Add
-   .font-display / .font-promo on specific elements
-   for hero / promo treatments.
    ============================================ */
 h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-body);
   color: var(--foreground);
   font-weight: 700;
   line-height: 1.2;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   margin: 0;
 }
 
 h1 {
-  font-family: var(--font-display);
   font-size: clamp(2rem, 5vw, 3rem);
-  font-weight: 400;          /* Anton is single-weight */
-  line-height: 1.05;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
+  font-weight: 700;
+  line-height: 1.1;
 }
 
 h2 {
   font-size: clamp(1.5rem, 3.5vw, 2rem);
   font-weight: 700;
-  letter-spacing: -0.015em;
 }
 
 h3 {
   font-size: clamp(1.25rem, 2.5vw, 1.5rem);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 h4 {
@@ -193,10 +158,6 @@ small {
 
 /* ============================================
    FORM CONTROLS & BUTTONS
-   ============================================
-   Force everything to inherit the UI font so a
-   stray Tailwind preflight reset can't sneak in
-   a system stack.
    ============================================ */
 button,
 input,
@@ -230,59 +191,24 @@ code, pre, kbd, samp {
    FONT UTILITY CLASSES
    ============================================ */
 @layer utilities {
-  .font-anton {
-    font-family: var(--font-anton), sans-serif;
-  }
-  .font-kanit {
-    font-family: var(--font-kanit), sans-serif;
-  }
-  .font-bangers {
-    font-family: var(--font-bangers), cursive;
-  }
-  .font-black-han {
-    font-family: var(--font-black-han-sans), sans-serif;
-  }
-
-  .font-body {
-    font-family: var(--font-body);
-  }
-  .font-ui {
-    font-family: var(--font-ui);
-  }
-
-  /* Legacy alias — now points at the UI font */
-  .font-heading {
-    font-family: var(--font-body);
-  }
-
-  /* Opt-in display / promo */
-  .font-display {
-    font-family: var(--font-display);
-    text-transform: uppercase;
-    letter-spacing: 0.01em;
-  }
+  .font-anton,
+  .font-kanit,
+  .font-bangers,
+  .font-black-han,
+  .font-body,
+  .font-ui,
+  .font-heading,
+  .font-display,
   .font-promo {
-    font-family: var(--font-promo);
-    letter-spacing: 0.02em;
-  }
-
-  /* Manga text effects (kept for homepage work) */
-  .manga-title {
-    font-family: var(--font-display);
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
-  }
-
-  .manga-subtitle {
     font-family: var(--font-body);
-    font-weight: 700;
   }
 
+  .manga-title,
+  .manga-subtitle,
   .manga-body {
     font-family: var(--font-body);
   }
 
-  /* Semantic helpers for shop UI */
   .text-price {
     font-family: var(--font-body);
     font-weight: 700;
@@ -345,7 +271,7 @@ code, pre, kbd, samp {
    ============================================ */
 @layer components {
   .btn-primary {
-    @apply bg-[#C96712] hover:bg-[#E27716] text-white px-6 py-3 rounded-full font-bold text-sm transition-all duration-200 inline-flex items-center gap-2 shadow-lg hover:shadow-orange-500/20;
+    @apply bg-[#C96712] hover:bg-[#E27716] text-white px-6 py-3 rounded-full font-semibold text-sm transition-all duration-200 inline-flex items-center gap-2 shadow-lg hover:shadow-orange-500/20;
   }
   .btn-secondary {
     @apply border border-[#e5e7eb] dark:border-[#343434] hover:border-[#C96712] text-[#111111] dark:text-[#F5F5F5] hover:text-[#C96712] px-6 py-3 rounded-full font-semibold text-sm transition-all inline-flex items-center gap-2;
@@ -381,7 +307,6 @@ code, pre, kbd, samp {
 
 /* ============================================
    HOMEPAGE HERO — SLIDE FADE
-   Used by the hero carousel on app/page.tsx
    ============================================ */
 @keyframes heroFade {
   0% {
@@ -421,20 +346,18 @@ code, pre, kbd, samp {
 /* ============================================
    MANGA PANEL BACKGROUND - SUBTLE OVERLAY
    ============================================ */
-
 .manga-bg {
   position: relative;
   overflow: hidden;
 }
 
-/* Desktop background image */
 .manga-bg::before {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.06;
+  opacity: 0.05;
   background-image: url('https://res.cloudinary.com/dfsvnaslv/image/upload/v1783775819/e8905d788934e65f2415767a07b698fd_vhzpbq.jpg');
   background-size: cover;
   background-position: center;
@@ -442,7 +365,6 @@ code, pre, kbd, samp {
   transition: opacity 0.3s ease;
 }
 
-/* Mobile version */
 @media (max-width: 768px) {
   .manga-bg::before {
     background-image: url('https://res.cloudinary.com/dfsvnaslv/image/upload/v1783775798/9b8e69a00494ab278c6f3f1e8d1a4f0c_vkjyhx.jpg');
@@ -452,28 +374,16 @@ code, pre, kbd, samp {
   }
 }
 
-/* Light mode - subtle */
-.manga-bg::before {
-  opacity: 0.05;
-}
-
-/* Dark mode - slightly more visible */
 .dark .manga-bg::before {
   opacity: 0.10;
 }
 
-/* Mobile dark mode */
 @media (max-width: 768px) {
   .dark .manga-bg::before {
     opacity: 0.12;
   }
 }
 
-/* ============================================
-   PER-SECTION OPACITY VARIATIONS
-   ============================================ */
-
-/* Hero - slightly stronger */
 .hero-manga::before {
   opacity: 0.08 !important;
 }
@@ -481,7 +391,6 @@ code, pre, kbd, samp {
   opacity: 0.12 !important;
 }
 
-/* Cards/Products - lighter */
 .cards-manga::before {
   opacity: 0.04 !important;
 }
@@ -489,7 +398,6 @@ code, pre, kbd, samp {
   opacity: 0.07 !important;
 }
 
-/* Newsletter/Footer - very light */
 .footer-manga::before {
   opacity: 0.03 !important;
 }
@@ -497,45 +405,16 @@ code, pre, kbd, samp {
   opacity: 0.06 !important;
 }
 
-/* Mobile overrides */
-@media (max-width: 768px) {
-  .hero-manga::before {
-    opacity: 0.10 !important;
-  }
-  .dark .hero-manga::before {
-    opacity: 0.14 !important;
-  }
-  .cards-manga::before {
-    opacity: 0.06 !important;
-  }
-  .dark .cards-manga::before {
-    opacity: 0.09 !important;
-  }
-  .footer-manga::before {
-    opacity: 0.05 !important;
-  }
-  .dark .footer-manga::before {
-    opacity: 0.08 !important;
-  }
-}
-
-/* ============================================
-   MANGA PANEL POSITIONING OPTIONS
-   ============================================ */
-
-/* Option: Bottom right corner */
 .manga-bg-bottom-right::before {
   background-position: bottom right;
   background-size: 60% auto;
 }
 
-/* Option: Top left corner */
 .manga-bg-top-left::before {
   background-position: top left;
   background-size: 50% auto;
 }
 
-/* Option: Center with fade edges */
 .manga-bg-center-fade::before {
   background-position: center;
   background-size: 80% auto;
@@ -543,9 +422,6 @@ code, pre, kbd, samp {
   -webkit-mask-image: radial-gradient(ellipse at center, black 50%, transparent 80%);
 }
 
-/* ============================================
-   CONTENT MUST BE ABOVE MANGA PANEL
-   ============================================ */
 .manga-bg > * {
   position: relative;
   z-index: 1;
