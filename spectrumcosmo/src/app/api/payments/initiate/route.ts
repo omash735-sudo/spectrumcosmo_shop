@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getDb } from '@/lib/db';
-import { createPaymentAttempt, PaymentProviderKey } from '@/lib/payments/ledger';
+import {
+  createPaymentAttempt,
+  findPaymentAttemptByIdempotencyKey,
+  PaymentFlowKey,
+  PaymentProviderKey,
+} from '@/lib/payments/ledger';
 import { initiateOneKhusaPayment, OneKhusaFlow } from '@/lib/payments/onekhusa';
 
 export async function POST(req: NextRequest) {
@@ -53,6 +58,22 @@ export async function POST(req: NextRequest) {
     const txRef = order.tx_ref || `SC-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
     const appUrl = (process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.shop').replace(/\/$/, '');
     const currency = order.currency || 'MWK';
+    const resolvedFlow: PaymentFlowKey = providerKey === 'onekhusa' ? flow : 'hosted';
+    const idempotencyKey = `${providerKey}:${order.id}:${paymentKind}:${resolvedFlow}:${txRef}`;
+
+    const existingAttempt = await findPaymentAttemptByIdempotencyKey(idempotencyKey);
+    if (existingAttempt) {
+      return NextResponse.json({
+        attemptId: existingAttempt.id,
+        txRef: existingAttempt.tx_ref,
+        checkoutUrl: existingAttempt.checkout_url,
+        tan: existingAttempt.tan,
+        flow: existingAttempt.flow,
+        amount: Number(existingAttempt.amount),
+        currency: existingAttempt.currency,
+        replayed: true,
+      });
+    }
 
     let checkoutUrl: string | null = null;
     let providerReference: string | null = null;
@@ -95,7 +116,6 @@ export async function POST(req: NextRequest) {
       checkoutUrl = (rawInit as any)?.data?.checkout_url ?? null;
       providerReference = (rawInit as any)?.data?.ref_id ?? txRef;
     } else {
-      const idempotencyKey = `ok-${order.id}-${paymentKind}-${flow}-${txRef}`;
       const targetPhone = phoneNumber || order.phone_number;
 
       const okResult = await initiateOneKhusaPayment({
@@ -124,16 +144,15 @@ export async function POST(req: NextRequest) {
       orderId: order.id,
       txRef,
       provider: providerKey,
+      flow: resolvedFlow,
       paymentKind,
       amount: chargeAmount,
       currency,
       checkoutUrl,
       providerReference,
-      rawInitResponse: {
-        flow: providerKey === 'onekhusa' ? flow : 'hosted',
-        tan,
-        response: rawInit,
-      },
+      tan,
+      idempotencyKey,
+      rawInitResponse: rawInit,
     });
 
     return NextResponse.json({
@@ -141,7 +160,7 @@ export async function POST(req: NextRequest) {
       txRef,
       checkoutUrl,
       tan,
-      flow: providerKey === 'onekhusa' ? flow : 'hosted',
+      flow: resolvedFlow,
       amount: chargeAmount,
       currency,
     });
