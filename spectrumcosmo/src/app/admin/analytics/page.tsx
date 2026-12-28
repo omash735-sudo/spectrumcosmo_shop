@@ -1,14 +1,14 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { verifyToken } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { MonthlySalesChart } from '@/components/admin/Charts';
-import { 
-  ShoppingBag, 
-  DollarSign, 
-  CheckCircle, 
-  Clock, 
-  XCircle, 
-  TrendingUp, 
+import {
+  ShoppingBag,
+  DollarSign,
+  CheckCircle,
+  Clock,
+  XCircle,
+  TrendingUp,
   Users,
   Package,
   ArrowUp,
@@ -58,15 +58,15 @@ function formatCurrency(amount: number): string {
   }).format(amount);
 }
 
-function StatCard({ 
-  title, 
-  value, 
-  icon: Icon, 
-  color 
-}: { 
-  title: string; 
-  value: string | number; 
-  icon: any; 
+function StatCard({
+  title,
+  value,
+  icon: Icon,
+  color,
+}: {
+  title: string;
+  value: string | number;
+  icon: any;
   color: 'blue' | 'green' | 'yellow' | 'red' | 'purple' | 'orange';
 }) {
   const colorClasses = {
@@ -92,7 +92,7 @@ function StatCard({
       <div className="flex items-center justify-between mb-2 sm:mb-3">
         <Icon className={`w-4 h-4 sm:w-5 sm:h-5 ${iconColorClasses[color]}`} />
       </div>
-      <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)]">{value}</p>
+      <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)] tabular-nums">{value}</p>
       <p className="text-xs sm:text-sm text-[var(--foreground-muted)] mt-0.5 sm:mt-1">{title}</p>
     </div>
   );
@@ -118,12 +118,13 @@ function AnalyticsSkeleton() {
 }
 
 export default async function AnalyticsPage() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_token')?.value;
-  
-  if (!token || !verifyToken(token)) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     redirect('/admin/login');
   }
+
+  const cookieStore = await cookies();
+  const adminToken = cookieStore.get('admin_token')?.value;
 
   let data: AnalyticsData = {
     stats: {
@@ -147,17 +148,15 @@ export default async function AnalyticsPage() {
   try {
     const res = await fetch('https://spectrumcosmo.vercel.app/api/admin/analytics/realtime', {
       cache: 'no-store',
-      headers: {
-        Cookie: cookieStore.toString(),
-      },
+      headers: adminToken ? { Cookie: `admin_token=${adminToken}` } : undefined,
     });
-    
+
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     }
-    
+
     const fetchedData = await res.json();
-    
+
     data = {
       stats: fetchedData.stats || data.stats,
       monthlyData: Array.isArray(fetchedData.monthlyData) ? fetchedData.monthlyData : [],
@@ -239,13 +238,17 @@ export default async function AnalyticsPage() {
                 <div className="bg-[var(--background-card)] rounded-xl border border-[var(--border)] p-4 sm:p-6 shadow-sm h-full">
                   <div className="flex items-center gap-2 mb-3 sm:mb-4 pb-2 sm:pb-3 border-b border-[var(--border)]">
                     <Users className="w-4 h-4 sm:w-5 sm:h-5 text-[var(--primary)]" />
-                    <h2 className="font-semibold text-[var(--foreground)] text-sm sm:text-base">Customer Retention</h2>
+                    <h2 className="font-semibold text-[var(--foreground)] text-sm sm:text-base">
+                      Customer Retention
+                    </h2>
                   </div>
-                  
+
                   <div className="space-y-3 sm:space-y-4">
                     <div className="flex items-center justify-between p-3 sm:p-4 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg">
                       <div>
-                        <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">Repeat Customers</p>
+                        <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">
+                          Repeat Customers
+                        </p>
                         <p className="text-xl sm:text-2xl font-bold text-emerald-700 dark:text-emerald-400">
                           {customerStats.repeatCustomers}
                         </p>
@@ -254,10 +257,12 @@ export default async function AnalyticsPage() {
                         <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-600 dark:text-emerald-400" />
                       </div>
                     </div>
-                    
+
                     <div className="flex items-center justify-between p-3 sm:p-4 bg-blue-50 dark:bg-blue-950/30 rounded-lg">
                       <div>
-                        <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">New Customers</p>
+                        <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">
+                          New Customers
+                        </p>
                         <p className="text-xl sm:text-2xl font-bold text-blue-700 dark:text-blue-400">
                           {customerStats.newCustomers}
                         </p>
@@ -272,7 +277,12 @@ export default async function AnalyticsPage() {
                         <p className="text-xs text-[var(--foreground-muted)]">
                           Retention Rate:{' '}
                           <span className="font-medium text-[var(--foreground)]">
-                            {Math.round((customerStats.repeatCustomers / (customerStats.repeatCustomers + customerStats.newCustomers)) * 100)}%
+                            {Math.round(
+                              (customerStats.repeatCustomers /
+                                (customerStats.repeatCustomers + customerStats.newCustomers)) *
+                                100
+                            )}
+                            %
                           </span>
                         </p>
                       </div>
@@ -286,7 +296,9 @@ export default async function AnalyticsPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 sm:mb-4 pb-2 sm:pb-3 border-b border-[var(--border)]">
                     <div className="flex items-center gap-2">
                       <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5 text-[var(--primary)]" />
-                      <h2 className="font-semibold text-[var(--foreground)] text-sm sm:text-base">Monthly Sales Trend</h2>
+                      <h2 className="font-semibold text-[var(--foreground)] text-sm sm:text-base">
+                        Monthly Sales Trend
+                      </h2>
                     </div>
                     <div className="flex items-center gap-2 text-[10px] sm:text-xs text-[var(--foreground-muted)]">
                       <span className="flex items-center gap-1">
@@ -299,7 +311,7 @@ export default async function AnalyticsPage() {
                       </span>
                     </div>
                   </div>
-                  
+
                   {monthlyData.length === 0 ? (
                     <div className="h-48 sm:h-64 flex items-center justify-center text-[var(--foreground-muted)]">
                       <div className="text-center">
@@ -320,14 +332,18 @@ export default async function AnalyticsPage() {
               <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[var(--border)]">
                 <div className="flex items-center gap-2">
                   <Package className="w-4 h-4 sm:w-5 sm:h-5 text-[var(--primary)]" />
-                  <h2 className="font-semibold text-[var(--foreground)] text-sm sm:text-base">Top Selling Products</h2>
+                  <h2 className="font-semibold text-[var(--foreground)] text-sm sm:text-base">
+                    Top Selling Products
+                  </h2>
                 </div>
               </div>
-              
+
               {topProducts.length === 0 ? (
                 <div className="p-8 sm:p-12 text-center">
                   <Package className="w-10 h-10 sm:w-12 sm:h-12 text-[var(--foreground-muted)] opacity-30 mx-auto mb-3" />
-                  <p className="text-sm text-[var(--foreground-muted)]">No product sales data available</p>
+                  <p className="text-sm text-[var(--foreground-muted)]">
+                    No product sales data available
+                  </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -350,15 +366,22 @@ export default async function AnalyticsPage() {
                     </thead>
                     <tbody className="divide-y divide-[var(--border)]">
                       {topProducts.map((product: TopProduct, index: number) => (
-                        <tr key={product.product_name} className="hover:bg-[var(--background-secondary)] transition">
+                        <tr
+                          key={product.product_name}
+                          className="hover:bg-[var(--background-secondary)] transition"
+                        >
                           <td className="px-4 sm:px-6 py-3 sm:py-4">
-                            <span className={`
-                              inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium flex-shrink-0
-                              ${index === 0 ? 'bg-yellow-100 dark:bg-yellow-900/50 text-yellow-700 dark:text-yellow-400' :
-                                index === 1 ? 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400' :
-                                index === 2 ? 'bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-400' :
-                                'bg-[var(--background-secondary)] text-[var(--foreground-muted)]'}
-                            `}>
+                            <span
+                              className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium flex-shrink-0 ${
+                                index === 0
+                                  ? 'bg-yellow-100 dark:bg-yellow-900/50 text-yellow-700 dark:text-yellow-400'
+                                  : index === 1
+                                    ? 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400'
+                                    : index === 2
+                                      ? 'bg-orange-100 dark:bg-orange-900/50 text-orange-700 dark:text-orange-400'
+                                      : 'bg-[var(--background-secondary)] text-[var(--foreground-muted)]'
+                              }`}
+                            >
                               {index + 1}
                             </span>
                           </td>
@@ -366,8 +389,8 @@ export default async function AnalyticsPage() {
                             <div className="flex items-center gap-3">
                               {product.image && (
                                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg overflow-hidden bg-[var(--background-secondary)] border border-[var(--border)] flex-shrink-0">
-                                  <img 
-                                    src={product.image} 
+                                  <img
+                                    src={product.image}
                                     alt={product.product_name}
                                     className="w-full h-full object-cover"
                                   />
@@ -384,7 +407,7 @@ export default async function AnalyticsPage() {
                             </span>
                           </td>
                           <td className="px-4 sm:px-6 py-3 sm:py-4">
-                            <span className="text-xs sm:text-sm font-medium text-[var(--foreground)]">
+                            <span className="text-xs sm:text-sm font-medium text-[var(--foreground)] tabular-nums">
                               {formatCurrency(product.revenue || product.sold * 10000)}
                             </span>
                           </td>
