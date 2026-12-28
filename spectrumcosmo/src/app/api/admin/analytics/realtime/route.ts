@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 interface MonthlyData {
   month: string;
@@ -14,9 +16,11 @@ interface TopProduct {
   revenue: number;
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
@@ -50,14 +54,13 @@ export async function GET(req: NextRequest) {
       ORDER BY DATE_TRUNC('month', created_at) ASC
     `;
 
-    let monthlyData: MonthlyData[] = [];
-    if (monthlyRows && Array.isArray(monthlyRows)) {
-      monthlyData = monthlyRows.map((row: any) => ({
-        month: row.month,
-        revenue: Number(row.revenue) || 0,
-        orders: Number(row.orders) || 0,
-      }));
-    }
+    const monthlyData: MonthlyData[] = Array.isArray(monthlyRows)
+      ? monthlyRows.map((row: any) => ({
+          month: row.month,
+          revenue: Number(row.revenue) || 0,
+          orders: Number(row.orders) || 0,
+        }))
+      : [];
 
     const topProductRows = await sql`
       SELECT
@@ -72,14 +75,13 @@ export async function GET(req: NextRequest) {
       LIMIT 5
     `;
 
-    let topProducts: TopProduct[] = [];
-    if (topProductRows && Array.isArray(topProductRows)) {
-      topProducts = topProductRows.map((row: any) => ({
-        product_name: row.product_name,
-        sold: Number(row.sold) || 0,
-        revenue: Number(row.revenue) || 0,
-      }));
-    }
+    const topProducts: TopProduct[] = Array.isArray(topProductRows)
+      ? topProductRows.map((row: any) => ({
+          product_name: row.product_name,
+          sold: Number(row.sold) || 0,
+          revenue: Number(row.revenue) || 0,
+        }))
+      : [];
 
     const customerRows = await sql`
       SELECT
