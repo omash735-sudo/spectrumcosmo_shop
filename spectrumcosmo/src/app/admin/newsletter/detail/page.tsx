@@ -1,63 +1,61 @@
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { verifyToken } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import Image from 'next/image';
 import Link from 'next/link';
-import { 
-  ArrowLeft, 
-  Send, 
-  Clock, 
-  Users, 
-  Eye, 
+import {
+  ArrowLeft,
+  Send,
+  Users,
+  Eye,
   MousePointer,
-  Calendar,
-  User,
   Tag,
   AlertCircle,
-  ChevronRight,
   Mail,
   CheckCircle,
-  Sparkles,
-  Info
+  Info,
 } from 'lucide-react';
 import { format } from 'date-fns';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export default async function NewsletterPreviewPage({
   searchParams,
 }: {
-  searchParams: Promise<{ id: string }>;
+  searchParams: Promise<{ id?: string }>;
 }) {
   const { id } = await searchParams;
 
-  const cookieStore = await cookies();
-  const token = cookieStore.get('admin_token')?.value;
-
-  if (!token || !verifyToken(token)) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     redirect('/admin/login');
   }
 
+  const cleanId = (id || '').trim();
   const sql = getDb();
 
-  const [newsletter] = await sql`
-    SELECT 
-      id,
-      title,
-      content,
-      image_url,
-      audience,
-      status,
-      open_count,
-      click_count,
-      unsubscribe_count,
-      total_subscribers,
-      created_at,
-      sent_at,
-      scheduled_for,
-      segment_name
-    FROM newsletter_campaigns 
-    WHERE id = ${id}
-  `;
+  const [newsletter] = UUID_REGEX.test(cleanId)
+    ? await sql`
+        SELECT
+          id,
+          title,
+          content,
+          image_url,
+          audience,
+          status,
+          open_count,
+          click_count,
+          unsubscribe_count,
+          total_subscribers,
+          created_at,
+          sent_at,
+          scheduled_for,
+          segment_name
+        FROM newsletter_campaigns
+        WHERE id = ${cleanId}::uuid
+      `
+    : [];
 
   if (!newsletter) {
     return (
@@ -84,35 +82,37 @@ export default async function NewsletterPreviewPage({
 
   const getStatusBadge = (status: string) => {
     const config: Record<string, { label: string; color: string; bg: string }> = {
-      draft: { 
-        label: 'Draft', 
-        color: 'text-gray-700 dark:text-gray-300', 
-        bg: 'bg-gray-100 dark:bg-gray-800' 
+      draft: {
+        label: 'Draft',
+        color: 'text-gray-700 dark:text-gray-300',
+        bg: 'bg-gray-100 dark:bg-gray-800',
       },
-      scheduled: { 
-        label: 'Scheduled', 
-        color: 'text-blue-700 dark:text-blue-400', 
-        bg: 'bg-blue-100 dark:bg-blue-950/30' 
+      scheduled: {
+        label: 'Scheduled',
+        color: 'text-blue-700 dark:text-blue-400',
+        bg: 'bg-blue-100 dark:bg-blue-950/30',
       },
-      sending: { 
-        label: 'Sending...', 
-        color: 'text-yellow-700 dark:text-yellow-400', 
-        bg: 'bg-yellow-100 dark:bg-yellow-950/30' 
+      sending: {
+        label: 'Sending...',
+        color: 'text-yellow-700 dark:text-yellow-400',
+        bg: 'bg-yellow-100 dark:bg-yellow-950/30',
       },
-      sent: { 
-        label: 'Sent', 
-        color: 'text-green-700 dark:text-green-400', 
-        bg: 'bg-green-100 dark:bg-green-950/30' 
+      sent: {
+        label: 'Sent',
+        color: 'text-green-700 dark:text-green-400',
+        bg: 'bg-green-100 dark:bg-green-950/30',
       },
-      failed: { 
-        label: 'Failed', 
-        color: 'text-red-700 dark:text-red-400', 
-        bg: 'bg-red-100 dark:bg-red-950/30' 
+      failed: {
+        label: 'Failed',
+        color: 'text-red-700 dark:text-red-400',
+        bg: 'bg-red-100 dark:bg-red-950/30',
       },
     };
     const c = config[status] || config.draft;
     return (
-      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs sm:text-sm font-medium ${c.bg} ${c.color}`}>
+      <span
+        className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs sm:text-sm font-medium ${c.bg} ${c.color}`}
+      >
         {c.label}
       </span>
     );
@@ -166,7 +166,7 @@ export default async function NewsletterPreviewPage({
               </div>
               <div className="flex flex-wrap gap-2 flex-shrink-0">
                 {newsletter.status === 'draft' && (
-                  <form action={`/api/newsletter/send`} method="POST">
+                  <form action="/api/newsletter/send" method="POST">
                     <input type="hidden" name="id" value={newsletter.id} />
                     <input type="hidden" name="send_now" value="true" />
                     <button
@@ -214,8 +214,8 @@ export default async function NewsletterPreviewPage({
               )}
               <div>
                 <p className="text-[10px] text-[var(--foreground-muted)]">Recipients</p>
-                <p className="text-xs sm:text-sm font-medium text-[var(--foreground)]">
-                  {newsletter.total_subscribers.toLocaleString()}
+                <p className="text-xs sm:text-sm font-medium text-[var(--foreground)] tabular-nums">
+                  {(newsletter.total_subscribers ?? 0).toLocaleString()}
                 </p>
               </div>
             </div>
@@ -228,13 +228,14 @@ export default async function NewsletterPreviewPage({
                   <Eye size={14} className="sm:w-4 sm:h-4" />
                   <span className="text-xs sm:text-sm">Opens</span>
                 </div>
-                <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)]">
+                <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)] tabular-nums">
                   {newsletter.open_count}
                 </p>
                 <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)]">
-                  {newsletter.total_subscribers > 0 
-                    ? Math.round((newsletter.open_count / newsletter.total_subscribers) * 100) 
-                    : 0}% rate
+                  {newsletter.total_subscribers > 0
+                    ? Math.round((newsletter.open_count / newsletter.total_subscribers) * 100)
+                    : 0}
+                  % rate
                 </p>
               </div>
               <div className="text-center">
@@ -242,13 +243,14 @@ export default async function NewsletterPreviewPage({
                   <MousePointer size={14} className="sm:w-4 sm:h-4" />
                   <span className="text-xs sm:text-sm">Clicks</span>
                 </div>
-                <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)]">
+                <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)] tabular-nums">
                   {newsletter.click_count}
                 </p>
                 <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)]">
-                  {newsletter.open_count > 0 
-                    ? Math.round((newsletter.click_count / newsletter.open_count) * 100) 
-                    : 0}% CTR
+                  {newsletter.open_count > 0
+                    ? Math.round((newsletter.click_count / newsletter.open_count) * 100)
+                    : 0}
+                  % CTR
                 </p>
               </div>
               <div className="text-center">
@@ -256,13 +258,16 @@ export default async function NewsletterPreviewPage({
                   <Users size={14} className="sm:w-4 sm:h-4" />
                   <span className="text-xs sm:text-sm">Unsubscribes</span>
                 </div>
-                <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)]">
+                <p className="text-xl sm:text-2xl font-bold text-[var(--foreground)] tabular-nums">
                   {newsletter.unsubscribe_count || 0}
                 </p>
                 <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)]">
-                  {newsletter.total_subscribers > 0 
-                    ? Math.round(((newsletter.unsubscribe_count || 0) / newsletter.total_subscribers) * 100) 
-                    : 0}% rate
+                  {newsletter.total_subscribers > 0
+                    ? Math.round(
+                        ((newsletter.unsubscribe_count || 0) / newsletter.total_subscribers) * 100
+                      )
+                    : 0}
+                  % rate
                 </p>
               </div>
             </div>
@@ -291,7 +296,7 @@ export default async function NewsletterPreviewPage({
               ID: {newsletter.id}
             </p>
             {newsletter.status === 'draft' && (
-              <form action={`/api/newsletter/send`} method="POST">
+              <form action="/api/newsletter/send" method="POST">
                 <input type="hidden" name="id" value={newsletter.id} />
                 <input type="hidden" name="send_now" value="true" />
                 <button
@@ -312,7 +317,8 @@ export default async function NewsletterPreviewPage({
               <Info size={16} className="text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
               <div>
                 <p className="text-xs sm:text-sm text-blue-700 dark:text-blue-400">
-                  <strong>Ready to send?</strong> Preview your newsletter content above, then click "Send Now" to deliver it to your audience.
+                  <strong>Ready to send?</strong> Preview your newsletter content above, then click
+                  &quot;Send Now&quot; to deliver it to your audience.
                 </p>
                 <p className="text-xs text-blue-600 dark:text-blue-400 mt-1 opacity-70">
                   Once sent, you cannot edit this newsletter. Make sure everything looks perfect.
@@ -325,10 +331,14 @@ export default async function NewsletterPreviewPage({
         {newsletter.status === 'sent' && (
           <div className="mt-4 sm:mt-6 bg-green-50 dark:bg-green-950/20 rounded-xl border border-green-200 dark:border-green-800 p-3 sm:p-4">
             <div className="flex items-start gap-2">
-              <CheckCircle size={16} className="text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
+              <CheckCircle
+                size={16}
+                className="text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5"
+              />
               <div>
                 <p className="text-xs sm:text-sm text-green-700 dark:text-green-400">
-                  <strong>Newsletter sent!</strong> Track engagement metrics above including opens, clicks, and unsubscribe rates.
+                  <strong>Newsletter sent!</strong> Track engagement metrics above including opens,
+                  clicks, and unsubscribe rates.
                 </p>
                 <p className="text-xs text-green-600 dark:text-green-400 mt-1 opacity-70">
                   Performance data updates in real-time as subscribers interact with your email.
