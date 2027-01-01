@@ -14,8 +14,14 @@ export async function POST(req: NextRequest) {
   try {
     const { action, code } = await req.json();
     const sql = getDb();
+    const auditEmail = adminSession.email ?? adminSession.id;
 
     if (action === 'enable') {
+      const accountLabel = adminSession.email || adminSession.id;
+      if (!accountLabel) {
+        return NextResponse.json({ error: 'Admin account identifier missing' }, { status: 400 });
+      }
+
       const { authenticator } = await import('otplib');
       const secret = authenticator.generateSecret();
 
@@ -23,7 +29,7 @@ export async function POST(req: NextRequest) {
         UPDATE users SET two_factor_secret = ${secret}, two_factor_pending = true WHERE id = ${adminSession.id}
       `;
 
-      const otpauth = authenticator.keyuri(adminSession.email, 'SpectrumCosmo', secret);
+      const otpauth = authenticator.keyuri(accountLabel, 'SpectrumCosmo', secret);
       return NextResponse.json({ secret, otpauth });
     }
 
@@ -39,7 +45,7 @@ export async function POST(req: NextRequest) {
 
       if (isValid) {
         await sql`UPDATE users SET two_factor_enabled = true, two_factor_pending = false WHERE id = ${adminSession.id}`;
-        await logAdminAction(adminSession.id, adminSession.email, '2fa_enabled', 'admin', adminSession.id, { success: true });
+        await logAdminAction(adminSession.id, auditEmail, '2fa_enabled', 'admin', adminSession.id, { success: true });
         return NextResponse.json({ success: true });
       }
 
@@ -48,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     if (action === 'disable') {
       await sql`UPDATE users SET two_factor_enabled = false, two_factor_secret = NULL WHERE id = ${adminSession.id}`;
-      await logAdminAction(adminSession.id, adminSession.email, '2fa_disabled', 'admin', adminSession.id);
+      await logAdminAction(adminSession.id, auditEmail, '2fa_disabled', 'admin', adminSession.id);
       return NextResponse.json({ success: true });
     }
 
