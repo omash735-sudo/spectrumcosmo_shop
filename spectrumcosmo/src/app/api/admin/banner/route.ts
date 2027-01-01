@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -14,7 +17,7 @@ export async function GET() {
         is_active: false,
         items: [],
         background_color: '#C96712',
-        text_color: '#FFFFFF'
+        text_color: '#FFFFFF',
       });
     }
 
@@ -29,9 +32,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const body = await request.json();
-    const { items, is_active, background_color, text_color } = body;
+    const { items, is_active, background_color, text_color } = body ?? {};
 
     if (!items || !Array.isArray(items)) {
       return NextResponse.json(
@@ -40,6 +48,7 @@ export async function POST(request: Request) {
       );
     }
 
+    const activeFlag = Boolean(is_active);
     const sql = getDb();
 
     const existing = await sql`
@@ -51,7 +60,7 @@ export async function POST(request: Request) {
         UPDATE top_banner 
         SET 
           items = ${JSON.stringify(items)}::jsonb,
-          is_active = ${is_active},
+          is_active = ${activeFlag},
           background_color = ${background_color || '#C96712'},
           text_color = ${text_color || '#FFFFFF'},
           updated_at = CURRENT_TIMESTAMP
@@ -62,7 +71,7 @@ export async function POST(request: Request) {
         INSERT INTO top_banner (items, is_active, background_color, text_color)
         VALUES (
           ${JSON.stringify(items)}::jsonb,
-          ${is_active},
+          ${activeFlag},
           ${background_color || '#C96712'},
           ${text_color || '#FFFFFF'}
         )
@@ -76,7 +85,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       message: 'Banner saved successfully',
-      banner: updated[0] || null
+      banner: updated[0] || null,
     });
   } catch (error) {
     console.error('Error saving banner:', error);
