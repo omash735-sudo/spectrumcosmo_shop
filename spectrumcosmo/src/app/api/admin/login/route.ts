@@ -4,6 +4,8 @@ import { signAdminToken } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 
+export const dynamic = 'force-dynamic';
+
 interface AdminUser {
   id: string;
   name: string;
@@ -16,9 +18,11 @@ interface AdminUser {
 
 export async function POST(req: NextRequest) {
   try {
-    const { username, password } = await req.json();
+    const body = await req.json();
+    const rawUsername = typeof body?.username === 'string' ? body.username.trim() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
 
-    if (!username || !password) {
+    if (!rawUsername || !password) {
       return NextResponse.json({ error: 'Username and password required' }, { status: 400 });
     }
 
@@ -27,7 +31,9 @@ export async function POST(req: NextRequest) {
     const result = await sql`
       SELECT id, name, username, email, password_hash, is_admin, account_status 
       FROM users 
-      WHERE username = ${username} AND is_admin = true
+      WHERE (LOWER(username) = LOWER(${rawUsername}) OR LOWER(email) = LOWER(${rawUsername}))
+        AND is_admin = true
+      LIMIT 1
     `;
 
     // Cast to array to satisfy TypeScript (Neon returns a union type)
@@ -51,7 +57,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid credentials' }, { status: 401 });
     }
 
-    const token = signAdminToken({
+    const token = await signAdminToken({
       id: admin.id,
       username: admin.username,
       email: admin.email,
@@ -79,15 +85,18 @@ export async function POST(req: NextRequest) {
     return response;
   } catch (err) {
     console.error('Admin login error:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to sign in' }, { status: 500 });
   }
 }
 
 export async function DELETE() {
   const response = NextResponse.json({ success: true });
-  response.cookies.delete('admin_token');
+  response.cookies.set('admin_token', '', {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: 0,
+    path: '/',
+  });
   return response;
 }
