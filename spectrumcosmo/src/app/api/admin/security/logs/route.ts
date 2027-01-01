@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { queryMany } from '@/lib/db';
-import { getVerifiedAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
-  
-  if (error || !user || !user.is_admin) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const searchParams = req.nextUrl.searchParams;
-  const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-  const limit = Math.min(parseInt(searchParams.get('limit') || '50'), 500);
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
+  const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 500);
   const offset = (page - 1) * limit;
   const search = searchParams.get('search') || '';
   const risk = searchParams.get('risk') || 'all';
@@ -253,7 +254,7 @@ export async function GET(req: NextRequest) {
           ORDER BY l.created_at DESC
         `;
       }
-      
+
       return NextResponse.json(logs);
     }
 
@@ -429,20 +430,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       items: logs || [],
       total: totalItems,
-      totalPages: totalPages,
+      totalPages,
       currentPage: page,
-      limit: limit,
+      limit,
     });
   } catch (err) {
     console.error('Failed to fetch security logs:', err);
     return NextResponse.json(
-      { 
-        error: 'Failed to fetch logs', 
-        items: [], 
-        total: 0, 
-        totalPages: 0, 
-        currentPage: 1, 
-        limit: 50 
+      {
+        error: 'Failed to fetch logs',
+        items: [],
+        total: 0,
+        totalPages: 0,
+        currentPage: 1,
+        limit: 50,
       },
       { status: 500 }
     );
