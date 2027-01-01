@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { queryMany } from '@/lib/db';
-import { getVerifiedAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
-  
-  if (error || !user || !user.is_admin) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -26,14 +27,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'IP is already blocked' }, { status: 400 });
     }
 
+    const blockedBy = admin.email ?? String(admin.id ?? 'admin');
+
     await queryMany`
       INSERT INTO blocked_ips (ip_address, reason, expires_at, blocked_by, is_manual)
-      VALUES (${ipAddress}, ${reason || 'Manually blocked'}, ${expiresAt || null}, ${user.email}, true)
+      VALUES (${ipAddress}, ${reason || 'Manually blocked'}, ${expiresAt || null}, ${blockedBy}, true)
     `;
 
     await queryMany`
       INSERT INTO security_logs (action_type, endpoint, ip_address, risk_level, blocked, user_id)
-      VALUES ('block_ip', '/api/admin/security/block', ${ipAddress}, 'high', true, ${user.id})
+      VALUES ('block_ip', '/api/admin/security/block', ${ipAddress}, 'high', true, ${admin.id ?? null})
     `;
 
     return NextResponse.json({ success: true, message: 'IP blocked successfully' });
