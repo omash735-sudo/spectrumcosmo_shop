@@ -1,67 +1,77 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getVerifiedUser } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { logAdminAction } from '@/lib/admin-audit';
 
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error || !user || user.role !== 'admin') {
+  const adminSession = await getAdminFromCookies();
+  if (!adminSession) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { action, code } = await req.json();
-  const sql = getDb();
+  try {
+    const { action, code } = await req.json();
+    const sql = getDb();
 
-  if (action === 'enable') {
-    const { authenticator } = await import('otplib');
-    const secret = authenticator.generateSecret();
-    
-    await sql`
-      UPDATE users SET two_factor_secret = ${secret}, two_factor_pending = true WHERE id = ${user.id}
-    `;
-    
-    const otpauth = authenticator.keyuri(user.email, 'SpectrumCosmo', secret);
-    return NextResponse.json({ secret, otpauth });
-  }
-  
-  if (action === 'verify') {
-    const { authenticator } = await import('otplib');
-    const [admin] = await sql`SELECT two_factor_secret FROM users WHERE id = ${user.id}`;
-    
-    if (!admin?.two_factor_secret) {
-      return NextResponse.json({ error: '2FA not setup' }, { status: 400 });
+    if (action === 'enable') {
+      const { authenticator } = await import('otplib');
+      const secret = authenticator.generateSecret();
+
+      await sql`
+        UPDATE users SET two_factor_secret = ${secret}, two_factor_pending = true WHERE id = ${adminSession.id}
+      `;
+
+      const otpauth = authenticator.keyuri(adminSession.email, 'SpectrumCosmo', secret);
+      return NextResponse.json({ secret, otpauth });
     }
-    
-    const isValid = authenticator.verify({ token: code, secret: admin.two_factor_secret });
-    
-    if (isValid) {
-      await sql`UPDATE users SET two_factor_enabled = true, two_factor_pending = false WHERE id = ${user.id}`;
-      await logAdminAction(user.id, user.email, '2fa_enabled', 'admin', user.id, { success: true });
+
+    if (action === 'verify') {
+      const { authenticator } = await import('otplib');
+      const [admin] = await sql`SELECT two_factor_secret FROM users WHERE id = ${adminSession.id}`;
+
+      if (!admin?.two_factor_secret) {
+        return NextResponse.json({ error: '2FA not setup' }, { status: 400 });
+      }
+
+      const isValid = authenticator.verify({ token: code, secret: admin.two_factor_secret });
+
+      if (isValid) {
+        await sql`UPDATE users SET two_factor_enabled = true, two_factor_pending = false WHERE id = ${adminSession.id}`;
+        await logAdminAction(adminSession.id, adminSession.email, '2fa_enabled', 'admin', adminSession.id, { success: true });
+        return NextResponse.json({ success: true });
+      }
+
+      return NextResponse.json({ error: 'Invalid code' }, { status: 400 });
+    }
+
+    if (action === 'disable') {
+      await sql`UPDATE users SET two_factor_enabled = false, two_factor_secret = NULL WHERE id = ${adminSession.id}`;
+      await logAdminAction(adminSession.id, adminSession.email, '2fa_disabled', 'admin', adminSession.id);
       return NextResponse.json({ success: true });
     }
-    
-    return NextResponse.json({ error: 'Invalid code' }, { status: 400 });
+
+    return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+  } catch (err) {
+    console.error('2FA error:', err);
+    return NextResponse.json({ error: 'Failed to process 2FA request' }, { status: 500 });
   }
-  
-  if (action === 'disable') {
-    await sql`UPDATE users SET two_factor_enabled = false, two_factor_secret = NULL WHERE id = ${user.id}`;
-    await logAdminAction(user.id, user.email, '2fa_disabled', 'admin', user.id);
-    return NextResponse.json({ success: true });
-  }
-  
-  return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
 }
 
-export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error || !user || user.role !== 'admin') {
+export async function GET() {
+  const adminSession = await getAdminFromCookies();
+  if (!adminSession) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  
-  const sql = getDb();
-  const [admin] = await sql`SELECT two_factor_enabled FROM users WHERE id = ${user.id}`;
-  
-  return NextResponse.json({ enabled: admin?.two_factor_enabled || false });
+
+  try {
+    const sql = getDb();
+    const [admin] = await sql`SELECT two_factor_enabled FROM users WHERE id = ${adminSession.id}`;
+
+    return NextResponse.json({ enabled: admin?.two_factor_enabled || false });
+  } catch (err) {
+    console.error('2FA status error:', err);
+    return NextResponse.json({ error: 'Failed to fetch 2FA status' }, { status: 500 });
+  }
 }
