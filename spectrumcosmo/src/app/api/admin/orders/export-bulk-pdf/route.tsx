@@ -1,8 +1,10 @@
 // app/api/admin/orders/export-bulk-pdf/route.tsx
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer';
 import { renderToStream } from '@react-pdf/renderer';
+
+export const dynamic = 'force-dynamic';
 
 const styles = StyleSheet.create({
   page: { padding: 30, fontSize: 9, fontFamily: 'Helvetica' },
@@ -85,8 +87,10 @@ const BulkOrdersPDF = ({ orders }: { orders: any[] }) => {
 };
 
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { orders } = await req.json();
