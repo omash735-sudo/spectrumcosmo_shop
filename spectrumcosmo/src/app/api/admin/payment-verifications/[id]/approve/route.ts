@@ -1,10 +1,12 @@
 // app/api/admin/payment-verifications/[id]/approve/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, queryAsArray, queryOne } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getDb, queryAsArray } from '@/lib/db';
+import { getAdminFromCookies } from '@/lib/auth';
 import { sendMail } from '@/lib/mailer';
 import { updateOrderStatus } from '@/lib/order-status';
 import { deductStock } from '@/lib/stock-manager';
+
+export const dynamic = 'force-dynamic';
 
 // Types
 interface Verification {
@@ -55,13 +57,15 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { id: verificationId } = await params;
     const { orderId } = await req.json();
-    const adminId = (authError as any)?.id || null;
+    const adminId = admin.id || null;
     const ipAddress = req.headers.get('x-forwarded-for') || 'unknown';
 
     const sql = getDb();
@@ -145,7 +149,7 @@ export async function POST(
       settingsMap[s.setting_key] = s.setting_value;
     });
 
-    const defaultDays = parseInt(settingsMap.default_delivery_days || '5');
+    const defaultDays = parseInt(settingsMap.default_delivery_days || '5', 10);
     const estimatedDelivery = new Date();
     estimatedDelivery.setDate(estimatedDelivery.getDate() + defaultDays);
     const formattedDeliveryDate = estimatedDelivery.toLocaleDateString('en-US', { 
@@ -182,9 +186,6 @@ export async function POST(
     });
   } catch (err) {
     console.error('Approve error:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to approve payment verification' }, { status: 500 });
   }
 }
