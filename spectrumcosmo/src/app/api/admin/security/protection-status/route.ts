@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getVerifiedAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
-  
-  if (error || !user || !user.is_admin) {
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
