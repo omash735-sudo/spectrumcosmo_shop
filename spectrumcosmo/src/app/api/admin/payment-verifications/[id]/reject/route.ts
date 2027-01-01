@@ -1,9 +1,11 @@
 // app/api/admin/payment-verifications/[id]/reject/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryAsArray } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { sendMail } from '@/lib/mailer';
 import { releaseReservedStock } from '@/lib/stock-manager';
+
+export const dynamic = 'force-dynamic';
 
 // Types
 interface Order {
@@ -17,13 +19,15 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { id: verificationId } = await params;
     const { orderId, reason } = await req.json();
-    const adminId = (authError as any)?.id || null;
+    const adminId = admin.id || null;
 
     if (!reason || typeof reason !== 'string') {
       return NextResponse.json({ error: 'Rejection reason is required' }, { status: 400 });
@@ -88,9 +92,6 @@ export async function POST(
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('Reject error:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to reject payment verification' }, { status: 500 });
   }
 }
