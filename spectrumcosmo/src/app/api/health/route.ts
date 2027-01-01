@@ -1,7 +1,9 @@
 // app/api/health/route.ts
 import { NextResponse } from 'next/server';
-import { getDb, healthCheck, getPoolStatus } from '@/lib/db';
+import { healthCheck, getPoolStatus } from '@/lib/db';
 import { getQueueHealth } from '@/lib/queue-worker';
+
+export const dynamic = 'force-dynamic';
 
 // Types
 interface HealthCheckResponse {
@@ -87,7 +89,7 @@ export async function GET(): Promise<NextResponse> {
   let overallStatus: 'healthy' | 'degraded' | 'unhealthy' = 'healthy';
 
   // Database health
-  let databaseStatus: HealthCheckResponse['services']['database'] = { status: 'error' }; // 'unknown' not allowed
+  let databaseStatus: HealthCheckResponse['services']['database'] = { status: 'error' };
   try {
     const dbHealth = await healthCheck();
     const poolStatus = getPoolStatus();
@@ -95,7 +97,7 @@ export async function GET(): Promise<NextResponse> {
       status: dbHealth.status === 'healthy' ? 'connected' : 'disconnected',
       latencyMs: dbHealth.latencyMs,
       poolSize: 10,
-      activeConnections: poolStatus.isConnected ? 1 : 0,
+      activeConnections: poolStatus.activeQueries,
     };
     if (dbHealth.status !== 'healthy') overallStatus = 'degraded';
   } catch {
