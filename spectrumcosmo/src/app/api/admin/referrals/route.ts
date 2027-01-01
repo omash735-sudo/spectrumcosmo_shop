@@ -1,8 +1,10 @@
 // app/api/admin/referrals/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { sendReferralRewardEmail } from '@/lib/email/promoCodes';
+
+export const dynamic = 'force-dynamic';
 
 // Reward tiers: 5 referrals = 5%, 10 = 10%, 20 = 20%
 function getRewardDiscount(totalReferrals: number): number {
@@ -17,13 +19,15 @@ function generateRewardCode(userId: string, discount: number): string {
   return `REWARD${discount}-${shortId}`;
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
-    
+
     const eligibleUsers = await sql`
       SELECT 
         ur.user_id,
@@ -40,92 +44,95 @@ export async function GET(req: NextRequest) {
       WHERE ur.eligible_reward = true
       ORDER BY ur.total_referrals DESC
     `;
-    
+
     return NextResponse.json({ success: true, data: eligibleUsers });
-  } catch (err: any) {
+  } catch (err) {
     console.error('Failed to fetch eligible users:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch eligible users' }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { userId, action } = await req.json();
-    
+
     if (!userId || !action) {
       return NextResponse.json({ error: 'User ID and action required' }, { status: 400 });
     }
-    
+
     const sql = getDb();
-    
+
     if (action === 'approve_reward') {
       const [referrer] = await sql`
         SELECT total_referrals, eligible_reward, reward_approved 
         FROM user_referrals WHERE user_id = ${userId}
       `;
-      
+
       if (!referrer) {
         return NextResponse.json({ error: 'User not found' }, { status: 404 });
       }
-      
+
       if (!referrer.eligible_reward) {
         return NextResponse.json({ error: 'User not eligible for reward' }, { status: 400 });
       }
-      
+
       if (referrer.reward_approved) {
         return NextResponse.json({ error: 'Reward already approved' }, { status: 400 });
       }
-      
+
       const discount = getRewardDiscount(referrer.total_referrals);
       const rewardCode = generateRewardCode(userId, discount);
-      
+
       // Create promo code for reward
       const expiresAt = new Date();
       expiresAt.setMonth(expiresAt.getMonth() + 3);
-      
+
       const [promoCode] = await sql`
         INSERT INTO promo_codes (code, discount_type, discount_value, min_order_amount, expires_at)
         VALUES (${rewardCode}, 'percentage', ${discount}, 0, ${expiresAt})
         RETURNING id
       `;
-      
+
       // Update user referral record
       await sql`
         UPDATE user_referrals 
         SET reward_approved = true, reward_code_id = ${promoCode.id}
         WHERE user_id = ${userId}
       `;
-      
+
       // Get user email
       const [user] = await sql`
         SELECT email FROM users WHERE id = ${userId}
       `;
-      
-      // Send email notification
-      await sendReferralRewardEmail(user.email, rewardCode, discount);
-      
-      return NextResponse.json({ 
-        success: true, 
-        message: `Reward approved: ${discount}% off code ${rewardCode}` 
+
+      if (user?.email) {
+        await sendReferralRewardEmail(user.email, rewardCode, discount);
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: `Reward approved: ${discount}% off code ${rewardCode}`,
       });
     }
-    
+
     if (action === 'reject_reward') {
       await sql`
         UPDATE user_referrals 
         SET eligible_reward = false
         WHERE user_id = ${userId}
       `;
-      
+
       return NextResponse.json({ success: true, message: 'Reward rejected' });
     }
-    
+
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
-  } catch (err: any) {
+  } catch (err) {
     console.error('Failed to process referral reward:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to process referral reward' }, { status: 500 });
   }
 }
