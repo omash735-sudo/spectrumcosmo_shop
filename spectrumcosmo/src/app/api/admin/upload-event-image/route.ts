@@ -1,12 +1,20 @@
 // app/api/admin/upload-event-image/route.ts
-
 import { NextRequest, NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const formData = await request.formData();
-    const file = formData.get('file') as File;
-    const type = formData.get('type') as string || 'light';
+    const file = formData.get('file') as File | null;
+    const rawType = (formData.get('type') as string) || 'light';
+    const type = rawType.replace(/[^a-zA-Z0-9_-]/g, '') || 'light';
 
     if (!file) {
       return NextResponse.json(
@@ -42,13 +50,16 @@ export async function POST(request: NextRequest) {
     cloudinaryFormData.append('upload_preset', uploadPreset);
     cloudinaryFormData.append('folder', 'events/posters');
     cloudinaryFormData.append('public_id', `event-poster-${type}-${Date.now()}`);
-    
+
     // Add transformation parameters
-    cloudinaryFormData.append('transformation', JSON.stringify([
-      { width: 1200, height: 675, crop: 'fill' },
-      { quality: 'auto' },
-      { fetch_format: 'auto' }
-    ]));
+    cloudinaryFormData.append(
+      'transformation',
+      JSON.stringify([
+        { width: 1200, height: 675, crop: 'fill' },
+        { quality: 'auto' },
+        { fetch_format: 'auto' },
+      ])
+    );
 
     // Upload to Cloudinary
     const response = await fetch(
@@ -63,11 +74,18 @@ export async function POST(request: NextRequest) {
 
     if (!response.ok) {
       console.error('Cloudinary upload error:', data);
-      throw new Error(data.error?.message || 'Upload failed');
+      return NextResponse.json(
+        { error: 'Failed to upload image' },
+        { status: 502 }
+      );
     }
 
     if (!data?.secure_url) {
-      throw new Error('No secure_url in response');
+      console.error('Cloudinary response missing secure_url:', data);
+      return NextResponse.json(
+        { error: 'Failed to upload image' },
+        { status: 502 }
+      );
     }
 
     return NextResponse.json({
@@ -78,7 +96,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('Upload error:', error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Failed to upload image' },
+      { error: 'Failed to upload image' },
       { status: 500 }
     );
   }
