@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
-import { queryMany, queryOne } from '@/lib/db';
+import { getAdminFromCookies } from '@/lib/auth';
+import { queryMany } from '@/lib/db';
 import { createNotification } from '@/lib/notifications-admin';
 import { sendAdminNotificationEmail } from '@/lib/notification-email';
+
+export const dynamic = 'force-dynamic';
 
 // Helper to get all customer IDs (no deleted_at condition)
 async function getAllCustomerIds(): Promise<string[]> {
@@ -11,10 +13,12 @@ async function getAllCustomerIds(): Promise<string[]> {
 }
 
 export async function POST(req: NextRequest) {
-  try {
-    const authError = await requireAdmin(req);
-    if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
+  try {
     const body = await req.json();
     const { title, body: messageBody, icon_name, audience_type, specific_customer_ids } = body;
 
@@ -101,11 +105,8 @@ export async function POST(req: NextRequest) {
       notificationId,
       recipients: insertedCount,
     });
-  } catch (err: any) {
+  } catch (err) {
     console.error('[Send] Fatal error:', err);
-    return NextResponse.json(
-      { error: err.message || 'Internal server error', details: err.toString() },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to send notification' }, { status: 500 });
   }
 }
