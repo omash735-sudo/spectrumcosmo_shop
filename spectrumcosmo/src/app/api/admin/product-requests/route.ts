@@ -1,6 +1,9 @@
+// app/api/admin/product-requests/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 // Types
 interface ProductRequest {
@@ -59,12 +62,14 @@ function safeParseCount(count: string | number | undefined | null): number {
 const validStatuses = ['pending', 'reviewing', 'approved', 'rejected', 'sourcing', 'available'];
 
 export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   const url = new URL(req.url);
   const status = url.searchParams.get('status') || 'pending';
-  
+
   // Validate status parameter
   const sanitizedStatus = validStatuses.includes(status) ? status : 'pending';
 
@@ -100,11 +105,11 @@ export async function GET(req: NextRequest) {
       const [user] = await sql`
         SELECT name, email FROM users WHERE id = ${request.user_id}
       ` as UserInfo[];
-      
+
       const [imageCount] = await sql`
         SELECT COUNT(*) as count FROM request_images WHERE request_id = ${request.id}
       ` as CountResult[];
-      
+
       const [likeCount] = await sql`
         SELECT COUNT(*) as count FROM request_likes WHERE request_id = ${request.id}
       ` as CountResult[];
@@ -135,15 +140,16 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json(results);
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Internal server error';
-    console.error('Admin requests GET error:', errorMessage);
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    console.error('Admin requests GET error:', err);
+    return NextResponse.json({ error: 'Failed to fetch product requests' }, { status: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const body = await req.json() as PatchBody;
@@ -177,8 +183,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Internal server error';
-    console.error('Admin PATCH error:', errorMessage);
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    console.error('Admin PATCH error:', err);
+    return NextResponse.json({ error: 'Failed to update product request' }, { status: 500 });
   }
 }
