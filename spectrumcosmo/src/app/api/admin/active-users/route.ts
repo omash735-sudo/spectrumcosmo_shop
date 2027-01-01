@@ -1,21 +1,21 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getAdminFromRequest } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  try {
-    const admin = getAdminFromRequest(req as any);
-    if (!admin) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
+  try {
     const url = new URL(req.url);
     const timeRangeParam = url.searchParams.get('timeRange') || '15';
     let cutoffMinutes = parseInt(timeRangeParam, 10);
 
-    if (isNaN(cutoffMinutes) || cutoffMinutes < 1) {
+    if (Number.isNaN(cutoffMinutes) || cutoffMinutes < 1) {
       cutoffMinutes = 15;
     }
 
@@ -57,8 +57,12 @@ export async function GET(req: Request) {
 
     const formattedUsers = (users as any[]).map((user: any) => ({
       ...user,
-      device_type: user.device_type === 'mobile' ? 'Mobile' : 
-                    user.device_type === 'tablet' ? 'Tablet' : 'Desktop',
+      device_type:
+        user.device_type === 'mobile'
+          ? 'Mobile'
+          : user.device_type === 'tablet'
+            ? 'Tablet'
+            : 'Desktop',
     }));
 
     return NextResponse.json({
