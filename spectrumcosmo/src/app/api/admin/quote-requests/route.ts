@@ -1,14 +1,14 @@
 // src/app/api/admin/quote-requests/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryMany } from '@/lib/db';
-import { getVerifiedUser } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
-  
-  if (!user?.is_admin) {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const { searchParams } = new URL(req.url);
@@ -48,23 +48,28 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
-  
-  if (!user?.is_admin) {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
     const body = await req.json();
-    const { 
-      order_id, 
-      customer_name, 
-      customer_email, 
-      customer_phone, 
+    const {
+      order_id,
+      customer_name,
+      customer_email,
+      customer_phone,
       delivery_location,
-      requested_method 
+      requested_method,
     } = body;
+
+    if (!order_id || !customer_name || !customer_email || !delivery_location) {
+      return NextResponse.json(
+        { error: 'order_id, customer_name, customer_email, and delivery_location are required' },
+        { status: 400 }
+      );
+    }
 
     const sql = getDb();
 
@@ -83,7 +88,7 @@ export async function POST(req: NextRequest) {
         ${order_id}::uuid,
         ${customer_name},
         ${customer_email},
-        ${customer_phone},
+        ${customer_phone ?? null},
         ${delivery_location},
         ${requested_method || 'Standard Delivery'},
         'pending',
