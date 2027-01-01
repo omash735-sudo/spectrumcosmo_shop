@@ -1,11 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { queryOne } from '@/lib/db';
-import { getVerifiedAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
+export const dynamic = 'force-dynamic';
 
-  if (error || !user || !user.is_admin) {
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
 
     const twofaResult = await queryOne<{ enabled: number | string }>`
       SELECT COUNT(*) as enabled FROM twofa_settings 
-      WHERE user_id = ${user.id} AND enabled = true
+      WHERE user_id = ${admin.id} AND enabled = true
     `;
 
     const threatsResult = await queryOne<{ count: number | string }>`
@@ -74,7 +75,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     console.error('Failed to fetch summary:', err);
     return NextResponse.json(
-      { 
+      {
         error: 'Failed to fetch summary',
         total_events: 0,
         failed_logins: 0,
@@ -84,7 +85,7 @@ export async function GET(req: NextRequest) {
         twofa_enabled: false,
         active_threats: 0,
         last_scan: new Date().toISOString(),
-      }, 
+      },
       { status: 500 }
     );
   }
