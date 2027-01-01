@@ -1,14 +1,11 @@
 // lib/hooks/useCheckout.ts
 import { useState, useCallback, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
-import { 
-  CheckoutState, 
-  CheckoutFormData, 
-  ServiceabilityResponse,
-  PromoCode,
+import {
+  CheckoutState,
+  CheckoutFormData,
   PaymentProvider,
-  DeliveryMethod
+  DeliveryMethod,
 } from '@/lib/types/order';
 import { orderService } from '@/lib/services/orderService';
 
@@ -52,7 +49,6 @@ const currencyToCountry: Record<string, string> = {
 };
 
 export function useCheckout() {
-  const router = useRouter();
   const [state, setState] = useState<CheckoutState>(initialState);
   const [deliveryMethods, setDeliveryMethods] = useState<DeliveryMethod[]>([]);
   const [paymentProviders, setPaymentProviders] = useState<{ automatic: any[]; manual: any[] } | null>(null);
@@ -110,7 +106,7 @@ export function useCheckout() {
     amount: number;
   }) => {
     const { currency, amount } = params;
-    
+
     if (!currency || amount <= 0) {
       return;
     }
@@ -120,7 +116,7 @@ export function useCheckout() {
 
     try {
       const country = currencyToCountry[currency] || 'MW';
-      
+
       const res = await fetch(
         `/api/payment-providers?country=${country}&currency=${currency}&amount=${amount}`
       );
@@ -130,12 +126,12 @@ export function useCheckout() {
       }
 
       const data = await res.json();
-      
+
       const automatic = data.automatic || [];
       const manual = data.manual || [];
-      
+
       setFilteredPaymentProviders({ automatic, manual });
-      
+
       // Store route message if no routes available
       if (data.no_route_message) {
         setProviderRouteMessage(data.no_route_message);
@@ -251,7 +247,7 @@ export function useCheckout() {
         isSubmitting: false,
       }));
       toast.success('Quote request submitted! Check your email for updates.');
-      if (onSuccess) onSuccess(result.orderId);
+      if (onSuccess && result.orderId) onSuccess(result.orderId);
       return result;
     } catch (err: any) {
       setState(prev => ({
@@ -275,7 +271,7 @@ export function useCheckout() {
       const result = await orderService.createOrder(payload);
       setState(prev => ({ ...prev, isSubmitting: false }));
       toast.success('Order created successfully!');
-      if (onSuccess) onSuccess(result.id);
+      if (onSuccess && result.id) onSuccess(result.id);
       return result;
     } catch (err: any) {
       setState(prev => ({
@@ -315,7 +311,7 @@ export function useCheckout() {
 
   const canProceed = useMemo(() => {
     const { step, form, selectedDeliveryMethodId, selectedPaymentProvider, requiresQuote, quoteRequested } = state;
-    
+
     switch (step) {
       case 1:
         return true;
