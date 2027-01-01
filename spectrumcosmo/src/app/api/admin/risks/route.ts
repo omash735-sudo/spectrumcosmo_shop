@@ -1,7 +1,9 @@
 // app/api/admin/risk-alerts/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { queryOne, queryMany } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 type RiskAlert = {
   id: string;
@@ -19,14 +21,16 @@ function safeParseCount(value: unknown): number {
   return 0;
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET(_req: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const alerts: RiskAlert[] = [];
 
-    // 1. Slow API responses (>1 second) in last hour
+    // 1. Slow API responses (greater than 1 second) in last hour
     const slowCount = await queryOne<{ count: string | number }>`
       SELECT COUNT(*) as count
       FROM api_logs
@@ -157,7 +161,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     console.error('Risk detection error:', err);
     return NextResponse.json(
-      { alerts: [], count: 0, timestamp: new Date().toISOString() },
+      { alerts: [], count: 0, error: 'Failed to evaluate risk alerts', timestamp: new Date().toISOString() },
       { status: 500 }
     );
   }
