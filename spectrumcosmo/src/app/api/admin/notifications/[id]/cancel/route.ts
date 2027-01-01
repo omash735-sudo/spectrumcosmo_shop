@@ -4,7 +4,7 @@ import { updateNotification } from '@/lib/notifications-admin';
 
 export const dynamic = 'force-dynamic';
 
-export async function OST(
+export async function POST(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
