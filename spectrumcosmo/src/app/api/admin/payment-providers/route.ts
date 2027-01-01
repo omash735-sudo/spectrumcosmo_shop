@@ -1,7 +1,9 @@
 // app/api/admin/payment-providers/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryAsArray } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 // ============================================
 // TYPES
@@ -46,18 +48,17 @@ interface UpdateProviderBody extends Partial<CreateProviderBody> {
 
 function handleError(err: unknown): NextResponse {
   console.error('Payment providers API error:', err);
-  const errorMessage = process.env.NODE_ENV === 'production'
-    ? 'Internal server error'
-    : err instanceof Error ? err.message : 'Unknown error';
-  return NextResponse.json({ error: errorMessage }, { status: 500 });
+  return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 }
 
 // ============================================
 // GET – list all payment providers
 // ============================================
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET(_req: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
@@ -75,8 +76,10 @@ export async function GET(req: NextRequest) {
 // POST – create a new payment provider
 // ============================================
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const body: CreateProviderBody = await req.json();
@@ -129,8 +132,10 @@ export async function POST(req: NextRequest) {
 // PATCH – update an existing provider
 // ============================================
 export async function PATCH(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const body: UpdateProviderBody = await req.json();
@@ -174,8 +179,10 @@ export async function PATCH(req: NextRequest) {
 // DELETE – remove a payment provider
 // ============================================
 export async function DELETE(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const id = new URL(req.url).searchParams.get('id');
