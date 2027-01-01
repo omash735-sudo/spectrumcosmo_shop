@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb, queryMany } from '@/lib/db';
 import { randomUUID } from 'crypto';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -20,6 +23,11 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const body = await request.json();
     const {
@@ -31,7 +39,11 @@ export async function POST(request: NextRequest) {
       starts_at,
       ends_at,
       active,
-    } = body;
+    } = body ?? {};
+
+    if (!title) {
+      return NextResponse.json({ error: 'Event title is required' }, { status: 400 });
+    }
 
     const id = randomUUID().slice(0, 50);
     const client = getDb();
@@ -41,15 +53,23 @@ export async function POST(request: NextRequest) {
         id, badge, title, detail, href, google_form_link, 
         starts_at, ends_at, active, created_at, updated_at
       ) VALUES (
-        ${id}, ${badge}, ${title}, ${detail}, ${href}, ${google_form_link},
-        ${starts_at || null}, ${ends_at || null}, ${active || true}, 
-        NOW(), NOW()
+        ${id},
+        ${badge ?? null},
+        ${title},
+        ${detail ?? null},
+        ${href ?? null},
+        ${google_form_link ?? null},
+        ${starts_at || null},
+        ${ends_at || null},
+        ${active ?? true}, 
+        NOW(),
+        NOW()
       )
     `;
 
-    return NextResponse.json({ 
-      success: true, 
-      event: { id, ...body } 
+    return NextResponse.json({
+      success: true,
+      event: { id, ...body, active: active ?? true },
     });
   } catch (error) {
     console.error('Error creating event:', error);
