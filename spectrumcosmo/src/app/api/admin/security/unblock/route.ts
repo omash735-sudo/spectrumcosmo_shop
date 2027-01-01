@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { queryMany } from '@/lib/db';
-import { getVerifiedAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
-  
-  if (error || !user || !user.is_admin) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
 
     await queryMany`
       INSERT INTO security_logs (action_type, endpoint, ip_address, risk_level, blocked, user_id)
-      VALUES ('unblock_ip', '/api/admin/security/unblock', ${ipAddress}, 'low', false, ${user.id})
+      VALUES ('unblock_ip', '/api/admin/security/unblock', ${ipAddress}, 'low', false, ${admin.id ?? null})
     `;
 
     return NextResponse.json({ success: true, message: 'IP unblocked successfully' });
