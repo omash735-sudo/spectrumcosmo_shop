@@ -1,7 +1,9 @@
 // app/api/admin/payment-options/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb, queryAsArray } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 // ============================================
 // TYPES
@@ -36,18 +38,17 @@ interface UpdatePaymentOptionBody extends Partial<CreatePaymentOptionBody> {
 
 function handleError(err: unknown): NextResponse {
   console.error('Payment options API error:', err);
-  const errorMessage = process.env.NODE_ENV === 'production'
-    ? 'Internal server error'
-    : err instanceof Error ? err.message : 'Unknown error';
-  return NextResponse.json({ error: errorMessage }, { status: 500 });
+  return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
 }
 
 // ============================================
 // POST – create a new payment option
 // ============================================
 export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const body: CreatePaymentOptionBody = await req.json();
@@ -82,8 +83,10 @@ export async function POST(req: NextRequest) {
 // PUT – update an existing payment option
 // ============================================
 export async function PUT(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const body: UpdatePaymentOptionBody = await req.json();
@@ -121,8 +124,10 @@ export async function PUT(req: NextRequest) {
 // DELETE – remove a payment option
 // ============================================
 export async function DELETE(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { id } = await req.json();
