@@ -65,7 +65,7 @@ export async function POST(
   try {
     const { id: verificationId } = await params;
     const { orderId } = await req.json();
-    const adminId = admin.id || null;
+    const adminId = admin.id ?? undefined;
     const ipAddress = req.headers.get('x-forwarded-for') || 'unknown';
 
     const sql = getDb();
@@ -107,12 +107,12 @@ export async function POST(
       transactionReference: verification.transaction_reference,
       notes: verification.notes,
       verifiedAt: new Date().toISOString(),
-      verifiedBy: adminId,
+      verifiedBy: adminId ?? null,
     };
 
     const receiptArray = await queryAsArray<{ id: string }>`
       INSERT INTO order_receipts (order_id, image_url, extracted_data, receipt_type, uploaded_by, created_at)
-      VALUES (${orderId}, ${verification.proof_image_url}, ${JSON.stringify(receiptData)}, 'payment_proof', ${adminId}, NOW())
+      VALUES (${orderId}, ${verification.proof_image_url}, ${JSON.stringify(receiptData)}, 'payment_proof', ${adminId ?? null}, NOW())
       RETURNING id
     `;
     const receipt = receiptArray[0];
@@ -133,7 +133,7 @@ export async function POST(
     // Update payment verification status
     await sql`
       UPDATE payment_confirmations
-      SET status = 'approved', reviewed_by = ${adminId}, reviewed_at = NOW()
+      SET status = 'approved', reviewed_by = ${adminId ?? null}, reviewed_at = NOW()
       WHERE id = ${verificationId}
     `;
 
