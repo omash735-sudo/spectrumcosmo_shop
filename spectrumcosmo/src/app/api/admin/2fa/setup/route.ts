@@ -17,6 +17,11 @@ export async function POST(req: NextRequest) {
     const sql = getDb();
 
     if (action === 'generate') {
+      const accountLabel = adminSession.email || adminSession.id;
+      if (!accountLabel) {
+        return NextResponse.json({ error: 'Admin account identifier missing' }, { status: 400 });
+      }
+
       const secret = authenticator.generateSecret();
 
       await sql`
@@ -25,7 +30,7 @@ export async function POST(req: NextRequest) {
         WHERE id = ${adminSession.id}
       `;
 
-      const otpauth = authenticator.keyuri(adminSession.email, 'SpectrumCosmo', secret);
+      const otpauth = authenticator.keyuri(accountLabel, 'SpectrumCosmo', secret);
       const qrCode = await QRCode.toDataURL(otpauth);
 
       const backupCodes = Array.from({ length: 10 }, () =>
