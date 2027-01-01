@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer';
 import { renderToStream } from '@react-pdf/renderer';
+
+export const dynamic = 'force-dynamic';
 
 const COLORS = {
   primary: '#F97316',
@@ -295,12 +298,17 @@ const OrderInvoicePDF = ({ order }: { order: any }) => {
   );
 };
 
-export async function POST(req: NextRequest) {
+export async function POST(_req: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
-    const { order } = await req.json();
+    const { order } = await _req.json();
 
     const pdfStream = await renderToStream(<OrderInvoicePDF order={order} />);
-    
+
     const chunks: Buffer[] = [];
     for await (const chunk of pdfStream as any) {
       chunks.push(Buffer.from(chunk));
