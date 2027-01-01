@@ -1,8 +1,10 @@
 // app/api/admin/orders/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { deductStock, releaseReservedStock, getStatusDisplayInfo, sendDynamicStatusEmail } from '@/lib/order-utils';
+
+export const dynamic = 'force-dynamic';
 
 interface OrderUpdateBody {
   id: string;
@@ -35,9 +37,11 @@ interface UpdatedOrder {
   custom_delivery_method?: string | null;
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET(_req: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
@@ -107,14 +111,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ orders: ordersWithItems });
   } catch (error) {
     console.error('Failed to fetch orders:', error);
-    const errorMessage = error instanceof Error ? error.message : 'Internal server error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch orders' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const url = new URL(req.url);
@@ -134,11 +139,13 @@ export async function DELETE(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
-    const body = await req.json();
+    const body: OrderUpdateBody = await req.json();
     const { id, status, trackingNumber, trackingNotes, adminNotes } = body;
 
     if (!id || !status) {
@@ -225,8 +232,7 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ success: true, order: updatedOrder });
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Internal server error';
-    console.error('Admin order update error:', errorMessage);
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    console.error('Admin order update error:', err);
+    return NextResponse.json({ error: 'Failed to update order' }, { status: 500 });
   }
 }
