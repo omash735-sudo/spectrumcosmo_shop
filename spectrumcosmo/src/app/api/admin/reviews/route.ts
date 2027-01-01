@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 function sanitizeInput(input: string): string {
   if (!input) return '';
@@ -15,9 +17,11 @@ function sanitizeInput(input: string): string {
     .slice(0, 2000);
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
@@ -45,8 +49,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { id, status, review_text, rating, image_url } = await req.json();
@@ -55,7 +61,7 @@ export async function PATCH(req: NextRequest) {
     const sql = getDb();
     const sanitizedText = review_text ? sanitizeInput(review_text) : undefined;
     const sanitizedImageUrl = image_url ? sanitizeInput(image_url).slice(0, 500) : undefined;
-    const sanitizedRating = rating ? parseInt(rating) : undefined;
+    const sanitizedRating = rating ? parseInt(rating, 10) : undefined;
     const now = new Date().toISOString();
 
     let approved = null;
@@ -93,8 +99,10 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const id = new URL(req.url).searchParams.get('id');
