@@ -1,15 +1,16 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getAdminFromRequest } from '@/lib/auth'; // ← Change this import
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
-  // Use getAdminFromRequest instead of getVerifiedUser
-  const admin = getAdminFromRequest(req);
-  
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  const admin = await getAdminFromCookies();
+
   if (!admin) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  
+
   try {
     const sql = getDb();
     const [adminUser] = await sql`
@@ -17,11 +18,11 @@ export async function GET(req: NextRequest) {
       FROM users
       WHERE id = ${admin.id} AND is_admin = true
     `;
-    
+
     if (!adminUser) {
       return NextResponse.json({ error: 'Admin not found' }, { status: 401 });
     }
-    
+
     return NextResponse.json({
       id: adminUser.id,
       name: adminUser.name,
