@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { queryMany, queryOne } from '@/lib/db';
 import { INTELLIGENT_STEPS } from '@/lib/onboarding/intelligent-steps';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -38,9 +41,14 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
   try {
     const body = await request.json();
-    const { steps } = body;
+    const { steps } = body ?? {};
 
     if (!steps || !Array.isArray(steps)) {
       return NextResponse.json(
@@ -73,7 +81,7 @@ export async function POST(request: NextRequest) {
           ${step.description}, 
           ${step.target}, 
           ${step.placement}, 
-          ${step.isActive}, 
+          ${step.isActive ?? true}, 
           ${step.order}, 
           ${step.deviceType || 'both'},
           ${step.condition ? JSON.stringify(step.condition) : null},
