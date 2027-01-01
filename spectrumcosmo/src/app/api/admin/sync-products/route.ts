@@ -1,8 +1,10 @@
 // app/api/admin/sync-products/route.ts
-import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { NextResponse } from 'next/server';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import algoliasearch from 'algoliasearch';
+
+export const dynamic = 'force-dynamic';
 
 // Types
 interface Product {
@@ -46,6 +48,15 @@ interface AlgoliaProduct {
   in_stock: boolean;
   updated_at: string;
 }
+
+const ALLOWED_SYNC_LOG_COLUMNS = new Set<keyof SyncLog>([
+  'completed_at',
+  'status',
+  'total_products',
+  'synced_products',
+  'deleted_products',
+  'error_message',
+]);
 
 function safeParseInt(value: string | number | null | undefined, defaultValue: number = 0): number {
   if (typeof value === 'number') return value;
@@ -98,8 +109,10 @@ async function createSyncLog(sql: any, status: string): Promise<string> {
 }
 
 async function updateSyncLog(sql: any, logId: string, updates: Partial<SyncLog>) {
-  const entries = Object.entries(updates).filter(([_, v]) => v !== undefined);
-  
+  const entries = Object.entries(updates).filter(
+    ([key, value]) => value !== undefined && ALLOWED_SYNC_LOG_COLUMNS.has(key as keyof SyncLog)
+  );
+
   for (const [key, value] of entries) {
     if (value === null) {
       await sql`UPDATE algolia_sync_logs SET ${sql(key)} = NULL WHERE id = ${logId}`;
@@ -113,7 +126,7 @@ async function updateSyncLog(sql: any, logId: string, updates: Partial<SyncLog>)
 
 async function getChangedProducts(sql: any, since: Date | null): Promise<Product[]> {
   if (since) {
-    return await sql`
+    return (await sql`
       SELECT 
         p.id, p.name, p.description, p.price, p.currency,
         p.image_url, p.category_id, p.status, p.stock_quantity,
@@ -122,10 +135,10 @@ async function getChangedProducts(sql: any, since: Date | null): Promise<Product
       FROM products p
       LEFT JOIN categories c ON p.category_id = c.id
       WHERE p.updated_at > ${since}
-    ` as Product[];
+    `) as Product[];
   }
-  
-  return await sql`
+
+  return (await sql`
     SELECT 
       p.id, p.name, p.description, p.price, p.currency,
       p.image_url, p.category_id, p.status, p.stock_quantity,
@@ -134,12 +147,12 @@ async function getChangedProducts(sql: any, since: Date | null): Promise<Product
     FROM products p
     LEFT JOIN categories c ON p.category_id = c.id
     WHERE p.status = 'in_stock'
-  ` as Product[];
+  `) as Product[];
 }
 
 async function getDeletedProductIds(sql: any, since: Date | null): Promise<string[]> {
   if (!since) return [];
-  
+
   try {
     const deletedProducts = await sql`
       SELECT product_id FROM product_deletions 
@@ -151,19 +164,24 @@ async function getDeletedProductIds(sql: any, since: Date | null): Promise<strin
   }
 }
 
-export async function POST(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
-
-  if (!process.env.NEXT_PUBLIC_ALGOLIA_APP_ID || !process.env.ALGOLIA_ADMIN_KEY) {
-    return NextResponse.json({ 
-      success: false, 
-      error: 'Algolia is not configured properly' 
-    }, { status: 500 });
+export async function POST() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const ALGOLIA_APP_ID = process.env.NEXT_PUBLIC_ALGOLIA_APP_ID!;
-  const ALGOLIA_ADMIN_KEY = process.env.ALGOLIA_ADMIN_KEY!;
+  if (!process.env.NEXT_PUBLIC_ALGOLIA_APP_ID || !process.env.ALGOLIA_ADMIN_KEY) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: 'Algolia is not configured properly',
+      },
+      { status: 500 }
+    );
+  }
+
+  const ALGOLIA_APP_ID = process.env.NEXT_PUBLIC_ALGOLIA_APP_ID;
+  const ALGOLIA_ADMIN_KEY = process.env.ALGOLIA_ADMIN_KEY;
   const ALGOLIA_INDEX_NAME = process.env.NEXT_PUBLIC_ALGOLIA_INDEX_NAME || 'products';
 
   const sql = getDb();
@@ -183,7 +201,7 @@ export async function POST(req: NextRequest) {
         synced_products: 0,
         deleted_products: 0,
       });
-      
+
       return NextResponse.json({
         success: true,
         message: 'No changes detected. Everything is already in sync.',
@@ -201,7 +219,7 @@ export async function POST(req: NextRequest) {
     if (products.length > 0) {
       const algoliaObjects: AlgoliaProduct[] = products.map(formatForAlgolia);
       const BATCH_SIZE = 100;
-      
+
       for (let i = 0; i < algoliaObjects.length; i += BATCH_SIZE) {
         const batch = algoliaObjects.slice(i, i + BATCH_SIZE);
         await index.saveObjects(batch);
@@ -230,45 +248,56 @@ export async function POST(req: NextRequest) {
       isDeltaSync: lastSyncTime !== null,
       lastSyncTime: lastSyncTime?.toISOString(),
     });
-    
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error';
     console.error('Algolia sync error:', errorMessage);
-    
+
     if (logId) {
-      await updateSyncLog(sql, logId, {
-        status: 'failed',
-        completed_at: new Date(),
-        error_message: errorMessage,
-      });
+      try {
+        await updateSyncLog(sql, logId, {
+          status: 'failed',
+          completed_at: new Date(),
+          error_message: errorMessage,
+        });
+      } catch (logErr) {
+        console.error('Failed to update sync log status:', logErr);
+      }
     }
-    
-    return NextResponse.json({ 
-      success: false, 
-      error: errorMessage 
-    }, { status: 500 });
+
+    return NextResponse.json(
+      {
+        success: false,
+        error: 'Failed to sync products with Algolia',
+      },
+      { status: 500 }
+    );
   }
 }
 
-export async function GET(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
-
-  if (!process.env.NEXT_PUBLIC_ALGOLIA_APP_ID || !process.env.ALGOLIA_ADMIN_KEY) {
-    return NextResponse.json({ 
-      configured: false, 
-      error: 'Algolia is not configured properly' 
-    }, { status: 500 });
+export async function GET() {
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const ALGOLIA_APP_ID = process.env.NEXT_PUBLIC_ALGOLIA_APP_ID!;
-  const ALGOLIA_ADMIN_KEY = process.env.ALGOLIA_ADMIN_KEY!;
+  if (!process.env.NEXT_PUBLIC_ALGOLIA_APP_ID || !process.env.ALGOLIA_ADMIN_KEY) {
+    return NextResponse.json(
+      {
+        configured: false,
+        error: 'Algolia is not configured properly',
+      },
+      { status: 500 }
+    );
+  }
+
+  const ALGOLIA_APP_ID = process.env.NEXT_PUBLIC_ALGOLIA_APP_ID;
+  const ALGOLIA_ADMIN_KEY = process.env.ALGOLIA_ADMIN_KEY;
   const ALGOLIA_INDEX_NAME = process.env.NEXT_PUBLIC_ALGOLIA_INDEX_NAME || 'products';
 
   try {
     const client = algoliasearch(ALGOLIA_APP_ID, ALGOLIA_ADMIN_KEY);
     const index = client.initIndex(ALGOLIA_INDEX_NAME);
-    
+
     // FIX: getSettings only - getStats doesn't exist in v4
     const settings = await index.getSettings();
 
@@ -276,7 +305,7 @@ export async function GET(req: NextRequest) {
     const [productCount] = await sql`
       SELECT COUNT(*) as count FROM products WHERE status = 'in_stock'
     `;
-    
+
     const [lastSync] = await sql`
       SELECT completed_at, synced_products, deleted_products 
       FROM algolia_sync_logs 
@@ -290,20 +319,24 @@ export async function GET(req: NextRequest) {
       indexName: ALGOLIA_INDEX_NAME,
       appId: ALGOLIA_APP_ID.slice(0, 4) + '...',
       dbProductCount: safeParseInt(productCount?.count),
-      lastSync: lastSync ? {
-        completedAt: lastSync.completed_at,
-        syncedProducts: lastSync.synced_products,
-        deletedProducts: lastSync.deleted_products,
-      } : null,
+      lastSync: lastSync
+        ? {
+            completedAt: lastSync.completed_at,
+            syncedProducts: lastSync.synced_products,
+            deletedProducts: lastSync.deleted_products,
+          }
+        : null,
       settings,
     });
-    
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : 'Unknown error';
     console.error('Algolia status error:', errorMessage);
-    return NextResponse.json({ 
-      configured: false, 
-      error: errorMessage 
-    }, { status: 500 });
+    return NextResponse.json(
+      {
+        configured: false,
+        error: 'Failed to check Algolia status',
+      },
+      { status: 500 }
+    );
   }
 }
