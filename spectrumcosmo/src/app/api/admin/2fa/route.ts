@@ -15,6 +15,7 @@ export async function POST(req: NextRequest) {
     const { action, code } = await req.json();
     const sql = getDb();
     const auditEmail = adminSession.email ?? adminSession.id;
+    const adminIdNum = Number(adminSession.id);
 
     if (action === 'enable') {
       const accountLabel = adminSession.email || adminSession.id;
@@ -45,7 +46,9 @@ export async function POST(req: NextRequest) {
 
       if (isValid) {
         await sql`UPDATE users SET two_factor_enabled = true, two_factor_pending = false WHERE id = ${adminSession.id}`;
-        await logAdminAction(adminSession.id, auditEmail, '2fa_enabled', 'admin', adminSession.id, { success: true });
+        if (!Number.isNaN(adminIdNum)) {
+          await logAdminAction(adminIdNum, auditEmail, '2fa_enabled', 'admin', adminSession.id, { success: true });
+        }
         return NextResponse.json({ success: true });
       }
 
@@ -54,7 +57,9 @@ export async function POST(req: NextRequest) {
 
     if (action === 'disable') {
       await sql`UPDATE users SET two_factor_enabled = false, two_factor_secret = NULL WHERE id = ${adminSession.id}`;
-      await logAdminAction(adminSession.id, auditEmail, '2fa_disabled', 'admin', adminSession.id);
+      if (!Number.isNaN(adminIdNum)) {
+        await logAdminAction(adminIdNum, auditEmail, '2fa_disabled', 'admin', adminSession.id);
+      }
       return NextResponse.json({ success: true });
     }
 
