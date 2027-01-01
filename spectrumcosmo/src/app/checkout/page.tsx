@@ -83,11 +83,11 @@ export default function CheckoutPage() {
 
   const providerKey = useMemo(
     () =>
-      (
+      String(
         selectedPaymentProvider?.code ||
-        selectedPaymentProvider?.id ||
-        selectedPaymentProvider?.name ||
-        ''
+          selectedPaymentProvider?.id ||
+          selectedPaymentProvider?.name ||
+          ''
       ).toLowerCase(),
     [selectedPaymentProvider]
   );
@@ -180,7 +180,7 @@ export default function CheckoutPage() {
         delivery_address: form.location.trim(),
         notes: form.notes.trim(),
         custom_delivery_method: preferredCourier.trim(),
-        payment_method: providerKey || selectedPaymentProvider.name,
+        payment_method: providerKey || String(selectedPaymentProvider.name),
         payment_provider_id: selectedPaymentProvider.id,
         currency,
         tx_ref: attemptTxRef,
