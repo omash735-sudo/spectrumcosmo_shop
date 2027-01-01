@@ -1,10 +1,67 @@
-// app/api/admin/payment/routes/route.ts
+// src/app/api/admin/payments/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, queryAsArray } from '@/lib/db';
 import { getAdminFromCookies } from '@/lib/auth';
+import { getDb, queryAsArray } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
+// ============================================
+// TYPES
+// ============================================
+
+interface PaymentRecord {
+  id: string;
+  order_id: string;
+  amount: number | string;
+  currency: string;
+  status: string;
+  provider: string | null;
+  reference: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface SanitizedPayment extends Omit<PaymentRecord, 'amount'> {
+  amount: number;
+}
+
+interface CreatePaymentBody {
+  order_id: string;
+  amount: number | string;
+  currency?: string;
+  status?: string;
+  provider?: string | null;
+  reference?: string | null;
+}
+
+interface UpdatePaymentBody {
+  id: string;
+  status?: string;
+  reference?: string | null;
+}
+
+// ============================================
+// HELPERS
+// ============================================
+
+function parseAmount(value: number | string | null | undefined): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const cleaned = value.replace(/[^0-9.-]/g, '');
+    const parsed = parseFloat(cleaned);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+}
+
+function handleError(context: string, err: unknown): NextResponse {
+  console.error(`${context} error:`, err);
+  return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+}
+
+// ============================================
+// GET – list payments (optionally filtered by status or orderId)
+// ============================================
 export async function GET(req: NextRequest) {
   const admin = await getAdminFromCookies();
   if (!admin) {
@@ -13,46 +70,50 @@ export async function GET(req: NextRequest) {
 
   try {
     const searchParams = req.nextUrl.searchParams;
-    const providerIdParam = searchParams.get('providerId');
-    const providerId = providerIdParam ? parseInt(providerIdParam, 10) : null;
-
-    if (providerIdParam && (providerId === null || Number.isNaN(providerId))) {
-      return NextResponse.json({ error: 'Invalid providerId' }, { status: 400 });
-    }
-
+    const status = searchParams.get('status');
+    const orderId = searchParams.get('orderId');
     const sql = getDb();
 
-    const routes =
-      providerId !== null
-        ? await queryAsArray<any>`
-            SELECT
-              pr.*,
-              p.name as provider_name,
-              p.type as provider_type,
-              p.category as provider_category
-            FROM payment_routes pr
-            JOIN payment_providers p ON p.id = pr.provider_id
-            WHERE pr.provider_id = ${providerId}
-            ORDER BY p.name ASC, pr.sending_country ASC, pr.sending_currency ASC
-          `
-        : await queryAsArray<any>`
-            SELECT
-              pr.*,
-              p.name as provider_name,
-              p.type as provider_type,
-              p.category as provider_category
-            FROM payment_routes pr
-            JOIN payment_providers p ON p.id = pr.provider_id
-            ORDER BY p.name ASC, pr.sending_country ASC, pr.sending_currency ASC
-          `;
+    let rows: PaymentRecord[];
+    if (status && orderId) {
+      rows = await queryAsArray<PaymentRecord>`
+        SELECT * FROM payments
+        WHERE status = ${status} AND order_id = ${orderId}::uuid
+        ORDER BY created_at DESC
+      `;
+    } else if (status) {
+      rows = await queryAsArray<PaymentRecord>`
+        SELECT * FROM payments
+        WHERE status = ${status}
+        ORDER BY created_at DESC
+      `;
+    } else if (orderId) {
+      rows = await queryAsArray<PaymentRecord>`
+        SELECT * FROM payments
+        WHERE order_id = ${orderId}::uuid
+        ORDER BY created_at DESC
+      `;
+    } else {
+      rows = await queryAsArray<PaymentRecord>`
+        SELECT * FROM payments
+        ORDER BY created_at DESC
+      `;
+    }
 
-    return NextResponse.json({ routes });
-  } catch (error) {
-    console.error('Admin routes error:', error);
-    return NextResponse.json({ error: 'Failed to get routes' }, { status: 500 });
+    const payments: SanitizedPayment[] = rows.map((row) => ({
+      ...row,
+      amount: parseAmount(row.amount),
+    }));
+
+    return NextResponse.json({ payments });
+  } catch (err) {
+    return handleError('GET /api/admin/payments', err);
   }
 }
 
+// ============================================
+// POST – create a payment record
+// ============================================
 export async function POST(req: NextRequest) {
   const admin = await getAdminFromCookies();
   if (!admin) {
@@ -60,80 +121,71 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const body: CreatePaymentBody = await req.json();
     const {
-      provider_id,
-      sending_country,
-      sending_currency,
-      receiving_country,
-      receiving_currency,
-      min_amount,
-      max_amount,
-      fee_percentage,
-      fee_fixed,
-      is_active,
-      requires_quote,
-      verification_status,
-      provider_config,
-      display_order,
+      order_id,
+      amount,
+      currency = 'MWK',
+      status = 'pending',
+      provider = null,
+      reference = null,
     } = body;
 
-    if (!provider_id || !sending_country || !sending_currency) {
+    if (!order_id || amount === undefined || amount === null) {
       return NextResponse.json(
-        { error: 'Missing required fields: provider_id, sending_country, sending_currency' },
+        { error: 'order_id and amount are required' },
         { status: 400 }
       );
     }
 
+    const numericAmount = parseAmount(amount);
     const sql = getDb();
-    const rows = await queryAsArray<{ id: number }>`
-      INSERT INTO payment_routes (
-        provider_id,
-        sending_country,
-        sending_currency,
-        receiving_country,
-        receiving_currency,
-        min_amount,
-        max_amount,
-        fee_percentage,
-        fee_fixed,
-        is_active,
-        requires_quote,
-        verification_status,
-        provider_config,
-        display_order
+
+    const rows = await queryAsArray<PaymentRecord>`
+      INSERT INTO payments (
+        order_id,
+        amount,
+        currency,
+        status,
+        provider,
+        reference,
+        created_at,
+        updated_at
       ) VALUES (
-        ${provider_id},
-        ${sending_country},
-        ${sending_currency},
-        ${receiving_country || 'MW'},
-        ${receiving_currency || 'MWK'},
-        ${min_amount ?? 0},
-        ${max_amount ?? null},
-        ${fee_percentage ?? 0},
-        ${fee_fixed ?? 0},
-        ${is_active !== undefined ? is_active : true},
-        ${requires_quote ?? false},
-        ${verification_status || 'unverified'},
-        ${JSON.stringify(provider_config || {})}::jsonb,
-        ${display_order ?? 10}
+        ${order_id}::uuid,
+        ${numericAmount},
+        ${currency},
+        ${status},
+        ${provider},
+        ${reference},
+        NOW(),
+        NOW()
       )
-      RETURNING id
+      RETURNING *
     `;
 
-    const id = rows[0]?.id;
+    const created = rows[0];
+    if (!created) {
+      return NextResponse.json({ error: 'Failed to create payment' }, { status: 500 });
+    }
 
-    return NextResponse.json({
-      success: true,
-      id,
-      message: 'Payment route created successfully',
-    });
-  } catch (error) {
-    console.error('Create route error:', error);
-    return NextResponse.json({ error: 'Failed to create route' }, { status: 500 });
+    return NextResponse.json(
+      {
+        payment: {
+          ...created,
+          amount: parseAmount(created.amount),
+        },
+      },
+      { status: 201 }
+    );
+  } catch (err) {
+    return handleError('POST /api/admin/payments', err);
   }
 }
 
+// ============================================
+// PATCH – update payment status or reference
+// ============================================
 export async function PATCH(req: NextRequest) {
   const admin = await getAdminFromCookies();
   if (!admin) {
@@ -141,49 +193,43 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
-    const { routeId, ...updates } = body;
+    const body: UpdatePaymentBody = await req.json();
+    const { id, status, reference } = body;
 
-    if (!routeId) {
-      return NextResponse.json({ error: 'Route ID is required' }, { status: 400 });
+    if (!id) {
+      return NextResponse.json({ error: 'Payment id is required' }, { status: 400 });
     }
 
     const sql = getDb();
-    const rows = await queryAsArray<{ id: number }>`
-      UPDATE payment_routes
+    const rows = await queryAsArray<PaymentRecord>`
+      UPDATE payments
       SET
-        sending_country = COALESCE(${updates.sending_country ?? null}, sending_country),
-        sending_currency = COALESCE(${updates.sending_currency ?? null}, sending_currency),
-        receiving_country = COALESCE(${updates.receiving_country ?? null}, receiving_country),
-        receiving_currency = COALESCE(${updates.receiving_currency ?? null}, receiving_currency),
-        min_amount = COALESCE(${updates.min_amount ?? null}, min_amount),
-        max_amount = COALESCE(${updates.max_amount ?? null}, max_amount),
-        fee_percentage = COALESCE(${updates.fee_percentage ?? null}, fee_percentage),
-        fee_fixed = COALESCE(${updates.fee_fixed ?? null}, fee_fixed),
-        is_active = COALESCE(${updates.is_active ?? null}, is_active),
-        requires_quote = COALESCE(${updates.requires_quote ?? null}, requires_quote),
-        verification_status = COALESCE(${updates.verification_status ?? null}, verification_status),
-        provider_config = COALESCE(${updates.provider_config ? JSON.stringify(updates.provider_config) : null}::jsonb, provider_config),
-        display_order = COALESCE(${updates.display_order ?? null}, display_order),
+        status = COALESCE(${status ?? null}, status),
+        reference = COALESCE(${reference ?? null}, reference),
         updated_at = NOW()
-      WHERE id = ${Number(routeId)}
-      RETURNING id
+      WHERE id = ${id}::uuid
+      RETURNING *
     `;
 
-    if (rows.length === 0) {
-      return NextResponse.json({ error: 'Route not found' }, { status: 404 });
+    const updated = rows[0];
+    if (!updated) {
+      return NextResponse.json({ error: 'Payment not found' }, { status: 404 });
     }
 
     return NextResponse.json({
-      success: true,
-      message: 'Route updated successfully',
+      payment: {
+        ...updated,
+        amount: parseAmount(updated.amount),
+      },
     });
-  } catch (error) {
-    console.error('Update route error:', error);
-    return NextResponse.json({ error: 'Failed to update route' }, { status: 500 });
+  } catch (err) {
+    return handleError('PATCH /api/admin/payments', err);
   }
 }
 
+// ============================================
+// DELETE – delete a payment record by id
+// ============================================
 export async function DELETE(req: NextRequest) {
   const admin = await getAdminFromCookies();
   if (!admin) {
@@ -191,35 +237,24 @@ export async function DELETE(req: NextRequest) {
   }
 
   try {
-    const searchParams = req.nextUrl.searchParams;
-    const routeIdParam = searchParams.get('routeId');
-
-    if (!routeIdParam) {
-      return NextResponse.json({ error: 'Route ID is required' }, { status: 400 });
-    }
-
-    const routeId = parseInt(routeIdParam, 10);
-    if (Number.isNaN(routeId)) {
-      return NextResponse.json({ error: 'Invalid Route ID' }, { status: 400 });
+    const id = req.nextUrl.searchParams.get('id');
+    if (!id) {
+      return NextResponse.json({ error: 'Payment id is required' }, { status: 400 });
     }
 
     const sql = getDb();
-    const rows = await queryAsArray<{ id: number }>`
-      DELETE FROM payment_routes
-      WHERE id = ${routeId}
+    const rows = await queryAsArray<{ id: string }>`
+      DELETE FROM payments
+      WHERE id = ${id}::uuid
       RETURNING id
     `;
 
     if (rows.length === 0) {
-      return NextResponse.json({ error: 'Route not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Payment not found' }, { status: 404 });
     }
 
-    return NextResponse.json({
-      success: true,
-      message: 'Route deleted successfully',
-    });
-  } catch (error) {
-    console.error('Delete route error:', error);
-    return NextResponse.json({ error: 'Failed to delete route' }, { status: 500 });
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return handleError('DELETE /api/admin/payments', err);
   }
 }
