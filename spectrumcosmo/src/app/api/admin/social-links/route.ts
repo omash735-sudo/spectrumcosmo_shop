@@ -1,7 +1,9 @@
 // app/api/admin/social-links/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryOne } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 const defaultSocialLinks = {
   instagram: '',
@@ -12,31 +14,42 @@ const defaultSocialLinks = {
   email: 'spectrumcosmo01@gmail.com',
 };
 
+function parseSocialLinks(raw: unknown) {
+  if (!raw) return defaultSocialLinks;
+  if (typeof raw === 'string') {
+    try {
+      return { ...defaultSocialLinks, ...JSON.parse(raw) };
+    } catch {
+      return defaultSocialLinks;
+    }
+  }
+  if (typeof raw === 'object') {
+    return { ...defaultSocialLinks, ...(raw as Record<string, unknown>) };
+  }
+  return defaultSocialLinks;
+}
+
 export async function GET() {
   try {
     const sql = getDb();
 
-    const socialLinksRow = await queryOne<{ setting_value: string }>`
+    const socialLinksRow = await queryOne<{ setting_value: unknown }>`
       SELECT setting_value FROM system_settings WHERE setting_key = 'social_links'
     `;
 
-    const socialLinks = socialLinksRow?.setting_value 
-      ? JSON.parse(socialLinksRow.setting_value) 
-      : defaultSocialLinks;
-    
+    const socialLinks = parseSocialLinks(socialLinksRow?.setting_value);
     return NextResponse.json(socialLinks);
   } catch (err) {
     console.error('Failed to fetch social links:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch social links' }, { status: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const sql = getDb();
@@ -52,9 +65,6 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ success: true, data: body });
   } catch (err) {
     console.error('Failed to update social links:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update social links' }, { status: 500 });
   }
 }
