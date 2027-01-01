@@ -1,7 +1,10 @@
 // app/api/admin/setup/route.ts
 import { NextResponse } from 'next/server';
-import { getDb, queryAsArray, queryMany } from '@/lib/db';
+import { getAdminFromCookies } from '@/lib/auth';
+import { getDb, queryAsArray } from '@/lib/db';
 import bcrypt from 'bcryptjs';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -17,31 +20,36 @@ export async function GET() {
       );
     `;
 
-    // 2. Check if default admin already exists – use queryAsArray to get a real array
+    // 2. Check if any admin already exists
     const existingAdmins = await queryAsArray<{ id: string }>`
-      SELECT id FROM admins WHERE username = 'admin'
+      SELECT id FROM admins LIMIT 1
     `;
 
-    if (existingAdmins.length === 0) {
-      // Hash the default password
-      const hash = await bcrypt.hash('SpectrumAdmin2024!', 10);
-      await sql`
-        INSERT INTO admins (username, password_hash)
-        VALUES ('admin', ${hash})
-      `;
+    if (existingAdmins.length > 0) {
+      const admin = await getAdminFromCookies();
+      if (!admin) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+
       return NextResponse.json({
-        message: 'Table created and default admin user initialized! You can now log in.',
+        message: 'Table exists and admin is already initialized.',
       });
     }
 
+    // Bootstrap initial admin only when no admin rows exist yet
+    const initialPassword = process.env.ADMIN_INITIAL_PASSWORD || 'SpectrumAdmin2024!';
+    const hash = await bcrypt.hash(initialPassword, 10);
+    await sql`
+      INSERT INTO admins (username, password_hash)
+      VALUES ('admin', ${hash})
+      ON CONFLICT (username) DO NOTHING
+    `;
+
     return NextResponse.json({
-      message: 'Table exists and admin is already initialized.',
+      message: 'Table created and default admin user initialized! You can now log in.',
     });
   } catch (err) {
     console.error('Admin setup error:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to initialize admin setup' }, { status: 500 });
   }
 }
