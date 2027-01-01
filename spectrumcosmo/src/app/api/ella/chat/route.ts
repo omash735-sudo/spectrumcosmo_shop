@@ -3,20 +3,29 @@ import { getDb } from '@/lib/db';
 import { EllaService } from '@/lib/ella/EllaService';
 import { detectCurrencyFromLocale, COUNTRY_CURRENCY_MAP, CurrencyCode } from '@/lib/ella/types/currency';
 
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
+export const dynamic = 'force-dynamic';
 
-if (!GROQ_API_KEY) {
-  console.error('[API] GROQ_API_KEY is not set in environment variables');
-  throw new Error('GROQ_API_KEY is not set in environment variables');
+let ellaServiceInstance: EllaService | null = null;
+
+function getEllaService(): EllaService {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) {
+    console.error('[API] GROQ_API_KEY is not set in environment variables');
+    throw new Error('GROQ_API_KEY is not set in environment variables');
+  }
+  if (!ellaServiceInstance) {
+    ellaServiceInstance = new EllaService(apiKey);
+  }
+  return ellaServiceInstance;
 }
-
-const ellaService = new EllaService(GROQ_API_KEY);
 
 export async function POST(req: NextRequest) {
   const startTime = Date.now();
   console.log('[API] POST /api/ella/chat - Request started');
 
   try {
+    const ellaService = getEllaService();
+
     console.log('[API] Step 1: Parsing request body');
     const body = await req.json();
     console.log('[API] Step 2: Body received:', JSON.stringify(body, null, 2));
@@ -38,10 +47,10 @@ export async function POST(req: NextRequest) {
     const acceptLanguage = req.headers.get('accept-language') || '';
     const locale = acceptLanguage.split(',')[0] || 'en-US';
     console.log('[API] Step 4: Locale detected:', locale);
-    
+
     console.log('[API] Step 5: Detecting currency');
     let currency: CurrencyCode | undefined = undefined;
-    
+
     if (countryCode) {
       const upper = countryCode.toUpperCase();
       console.log('[API] Step 5a: Country code provided:', countryCode, 'uppercase:', upper);
@@ -52,7 +61,7 @@ export async function POST(req: NextRequest) {
         console.log('[API] Step 5b: No currency mapping found for country code:', upper);
       }
     }
-    
+
     if (!currency) {
       currency = detectCurrencyFromLocale(locale);
       console.log('[API] Step 5c: Currency from locale:', currency);
@@ -65,7 +74,7 @@ export async function POST(req: NextRequest) {
       customerName: customerName || 'not provided',
       currency,
       locale,
-      countryCode: countryCode || 'not provided'
+      countryCode: countryCode || 'not provided',
     });
 
     console.log('[API] Step 7: Waiting for EllaService response...');
@@ -91,7 +100,7 @@ export async function POST(req: NextRequest) {
     console.error('[API] Error details:', error);
     console.error('[API] Error stack:', error instanceof Error ? error.stack : 'No stack trace available');
     console.error('[API] Request failed after:', duration, 'ms');
-    
+
     const errorMessage = error instanceof Error ? error.message : 'Internal server error';
     return NextResponse.json(
       { error: errorMessage },
@@ -102,7 +111,7 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   console.log('[API] GET /api/ella/chat - Request started');
-  
+
   try {
     const sessionId = req.nextUrl.searchParams.get('sessionId');
     console.log('[API] GET - SessionId:', sessionId);
