@@ -1,13 +1,16 @@
 import { NextResponse } from 'next/server';
 import { getDb, queryOne } from '@/lib/db';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   try {
     const sql = getDb();
+    void sql;
     const banner = await queryOne<{
       id: number;
       is_active: boolean;
-      items: any[];
+      items: unknown[];
       background_color: string;
       text_color: string;
       updated_at: Date;
@@ -20,7 +23,7 @@ export async function GET() {
         is_active: false,
         items: [],
         background_color: '#C96712',
-        text_color: '#FFFFFF'
+        text_color: '#FFFFFF',
       });
     }
 
