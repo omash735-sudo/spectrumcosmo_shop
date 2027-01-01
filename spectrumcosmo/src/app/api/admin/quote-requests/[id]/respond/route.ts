@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, queryOne, queryAsArray } from '@/lib/db';
+import { getDb, queryOne } from '@/lib/db';
 import { sendMail } from '@/lib/mailer';
-import { getVerifiedUser } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
-  if (!user?.is_admin) {
-    return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
@@ -65,7 +66,7 @@ export async function POST(
       // Send quote email to customer
       const paymentUrl = `${process.env.NEXT_PUBLIC_APP_URL}/pay-delivery-quote?order=${quoteRequest.order_id}`;
       const orderNumber = quoteRequest.order_id.slice(-8);
-      
+
       const emailHtml = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
           <div style="background: #F97316; padding: 24px; text-align: center;">
@@ -105,7 +106,7 @@ export async function POST(
         subject: `Delivery Fee Quote - Order #${orderNumber}`,
         text: `Your delivery fee is MWK ${deliveryFee.toLocaleString()}. Pay here: ${paymentUrl}`,
         html: emailHtml,
-      }).catch(err => console.error('Email failed:', err));
+      }).catch((err) => console.error('Email failed:', err));
     }
 
     return NextResponse.json({
