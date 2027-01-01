@@ -1,16 +1,20 @@
 // app/api/admin/orders/[id]/receipt/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { updateOrderStatus } from '@/lib/order-status';
 import { sendMail } from '@/lib/mailer';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const authError = requireAdmin(req);
-  if (authError) return authError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   const { id: orderId } = await params;
 
@@ -77,7 +81,7 @@ export async function POST(
     `;
 
     const statusToSet = order.status === 'approved' || order.status === 'pending' ? 'shipped' : order.status;
-    
+
     if (statusToSet !== order.status) {
       await updateOrderStatus({
         orderId,
@@ -93,7 +97,7 @@ export async function POST(
     // Create notification for customer (only if user_id exists)
     if (order.user_id) {
       const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.shop';
-      
+
       try {
         await sql`
           INSERT INTO user_notifications (
@@ -132,10 +136,10 @@ export async function POST(
       trackingNumber,
       status: statusToSet,
     });
-  } catch (err: any) {
+  } catch (err) {
     console.error('Receipt upload error:', err);
     return NextResponse.json(
-      { error: err.message || 'Failed to upload receipt' },
+      { error: 'Failed to upload receipt' },
       { status: 500 }
     );
   }
