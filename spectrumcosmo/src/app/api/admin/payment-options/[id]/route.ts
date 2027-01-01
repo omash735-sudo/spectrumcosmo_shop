@@ -1,7 +1,9 @@
 // app/api/admin/payment-options/[id]/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryAsArray } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 // Types
 interface PaymentOption {
@@ -43,8 +45,10 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { id } = await params;
@@ -79,19 +83,18 @@ export async function PUT(
     return NextResponse.json(updated);
   } catch (err) {
     console.error('PUT /api/admin/payment-options/[id] error:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update payment option' }, { status: 500 });
   }
 }
 
 export async function DELETE(
-  req: NextRequest,
+  _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const adminError = requireAdmin(req);
-  if (adminError) return adminError;
+  const admin = await getAdminFromCookies();
+  if (!admin) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
 
   try {
     const { id } = await params;
@@ -108,9 +111,6 @@ export async function DELETE(
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('DELETE /api/admin/payment-options/[id] error:', err);
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to delete payment option' }, { status: 500 });
   }
 }
