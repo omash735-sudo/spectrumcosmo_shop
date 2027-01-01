@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getVerifiedAdmin } from '@/lib/auth';
+import { getAdminFromCookies } from '@/lib/auth';
 
-export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
+export const dynamic = 'force-dynamic';
 
-  if (error) {
-    return error;
+export async function GET() {
+  const adminSession = await getAdminFromCookies();
+  if (!adminSession) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
@@ -38,10 +39,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const { user, error } = await getVerifiedAdmin(req);
-
-  if (error) {
-    return error;
+  const adminSession = await getAdminFromCookies();
+  if (!adminSession) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
@@ -67,7 +67,7 @@ export async function PATCH(req: NextRequest) {
       UPDATE ella_escalations 
       SET 
         status = ${status},
-        resolved_by = ${user.id},
+        resolved_by = ${adminSession.id},
         resolved_at = NOW()
       WHERE id = ${escalationId}
     `;
