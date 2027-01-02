@@ -5,8 +5,14 @@ import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { getDb } from '@/lib/db';
 import { logSecurityEvent, isIPBlocked, recordFailedLogin } from '@/lib/security-logger';
-import { getRedis } from '@/lib/redis';
 import { setUserSessionCookie } from '@/lib/auth-cookie';
+import {
+  clearRateLimit,
+  consumeCaptchaChallenge,
+  getRateLimitAttempts,
+  incrementRateLimit,
+  issueCaptchaChallenge,
+} from '@/lib/rate-limit-db';
 
 interface LoginRequest {
   email: string;
@@ -17,12 +23,12 @@ interface LoginRequest {
 
 const LOGIN_CONFIG = {
   maxAttempts: 5,
-  blockMinutes: 15,
+  blockSeconds: 15 * 60,
 };
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT),
+  port: Number(process.env.SMTP_PORT || 587),
   secure: false,
   auth: {
     user: process.env.SMTP_USER,
@@ -31,7 +37,8 @@ const transporter = nodemailer.createTransport({
 });
 
 async function sendVerificationEmail(email: string, name: string, token: string) {
-  const verificationUrl = `${process.env.NEXT_PUBLIC_APP_URL}/api/auth/verify-email?token=${token}`;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.com';
+  const verificationUrl = `${appUrl}/api/auth/verify-email?token=${token}`;
 
   await transporter.sendMail({
     from: `"SpectrumCosmo" <${process.env.SMTP_USER}>`,
@@ -56,8 +63,7 @@ async function sendVerificationEmail(email: string, name: string, token: string)
 async function createEmailVerification(userId: string) {
   const sql = getDb();
   const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date();
-  expiresAt.setHours(expiresAt.getHours() + 24);
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
   await sql`DELETE FROM email_verifications WHERE user_id = ${userId}`;
   await sql`
@@ -70,30 +76,35 @@ async function createEmailVerification(userId: string) {
 export async function POST(req: NextRequest) {
   const startTime = Date.now();
   const ipAddress =
-    req.headers.get('x-forwarded-for')?.split(',')[0] ||
+    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
     req.headers.get('x-real-ip') ||
     'unknown';
   const userAgent = req.headers.get('user-agent') || 'unknown';
 
   try {
+    if (!process.env.JWT_SECRET) {
+      console.error('Missing JWT_SECRET');
+      return NextResponse.json({ error: 'Server auth configuration error' }, { status: 500 });
+    }
+
     if (await isIPBlocked(ipAddress)) {
       return NextResponse.json({ error: 'Access denied. Please contact support.' }, { status: 403 });
     }
 
-    const body = (await req.json()) as LoginRequest;
-    const { email, password, captchaToken, captchaAnswer } = body;
+    const body = (await req.json().catch(() => null)) as LoginRequest | null;
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const captchaToken = body?.captchaToken;
+    const captchaAnswer = body?.captchaAnswer;
 
     if (!email || !password) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
-    const redis = getRedis();
-    const rateLimitKey = `login:attempts:${ipAddress}`;
-    const attempts = (await redis.get<number>(rateLimitKey)) || 0;
+    const { attempts, retryAfterSeconds } = await getRateLimitAttempts('login', ipAddress);
 
     if (attempts >= LOGIN_CONFIG.maxAttempts) {
-      const ttl = await redis.ttl(rateLimitKey);
-      const minutesLeft = Math.max(1, Math.ceil(ttl / 60));
+      const minutesLeft = Math.max(1, Math.ceil(retryAfterSeconds / 60));
       return NextResponse.json(
         { error: `Too many failed attempts. Please try again in ${minutesLeft} minutes.` },
         { status: 429 }
@@ -104,24 +115,22 @@ export async function POST(req: NextRequest) {
       if (!captchaToken || !captchaAnswer) {
         return NextResponse.json({ requiresCaptcha: true }, { status: 428 });
       }
-      const expected = await redis.get<string>(`captcha:${captchaToken}`);
-      if (!expected || expected !== String(captchaAnswer).trim()) {
+      const validCaptcha = await consumeCaptchaChallenge(captchaToken, captchaAnswer);
+      if (!validCaptcha) {
         return NextResponse.json({ error: 'Invalid CAPTCHA answer' }, { status: 400 });
       }
-      await redis.del(`captcha:${captchaToken}`);
     }
 
     const sql = getDb();
     const [user] = await sql`
       SELECT id, name, email, password_hash, account_status, email_verified
       FROM users
-      WHERE email = ${email.trim().toLowerCase()}
+      WHERE email = ${email}
         AND (deleted_at IS NULL OR deleted_at > NOW())
     `;
 
     if (!user) {
-      await redis.incr(rateLimitKey);
-      await redis.expire(rateLimitKey, LOGIN_CONFIG.blockMinutes * 60);
+      await incrementRateLimit('login', ipAddress, LOGIN_CONFIG.blockSeconds);
       await recordFailedLogin(email, ipAddress);
       return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
@@ -145,8 +154,7 @@ export async function POST(req: NextRequest) {
 
     const passwordValid = await bcrypt.compare(password, user.password_hash);
     if (!passwordValid) {
-      await redis.incr(rateLimitKey);
-      await redis.expire(rateLimitKey, LOGIN_CONFIG.blockMinutes * 60);
+      await incrementRateLimit('login', ipAddress, LOGIN_CONFIG.blockSeconds);
       await recordFailedLogin(email, ipAddress);
       return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
@@ -168,7 +176,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await redis.del(rateLimitKey);
+    await clearRateLimit('login', ipAddress);
     await logSecurityEvent({
       actionType: 'successful_login',
       endpoint: '/api/auth/login',
@@ -182,7 +190,7 @@ export async function POST(req: NextRequest) {
 
     const token = jwt.sign(
       { id: user.id, email: user.email, name: user.name, role: 'customer' },
-      process.env.JWT_SECRET!,
+      process.env.JWT_SECRET,
       { expiresIn: '7d' }
     );
 
@@ -202,16 +210,6 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET() {
-  const num1 = Math.floor(Math.random() * 10) + 1;
-  const num2 = Math.floor(Math.random() * 10) + 1;
-  const answer = String(num1 + num2);
-  const token = crypto.randomBytes(32).toString('hex');
-
-  const redis = getRedis();
-  await redis.setex(`captcha:${token}`, 300, answer);
-
-  return NextResponse.json({
-    captchaToken: token,
-    challenge: `What is ${num1} + ${num2}?`,
-  });
+  const challenge = await issueCaptchaChallenge();
+  return NextResponse.json(challenge);
 }
