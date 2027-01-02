@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getDb } from '@/lib/db';
-import { getRedis } from '@/lib/redis';
 import { sendMail } from '@/lib/mailer';
+import { incrementRateLimit } from '@/lib/rate-limit-db';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -25,11 +25,8 @@ export async function POST(req: NextRequest) {
       req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       req.headers.get('x-real-ip') ||
       'unknown';
-    const redis = getRedis();
-    const rlKey = `forgot-password:${ip}`;
-    const count = await redis.incr(rlKey);
-    if (count === 1) await redis.expire(rlKey, 60 * 15);
-    if (count > 5) {
+    const { attempts } = await incrementRateLimit('forgot-password', ip, 60 * 15);
+    if (attempts > 5) {
       return NextResponse.json(
         { error: 'Too many reset requests. Please try again shortly.' },
         { status: 429 }
