@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { FolderOpen, ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
-import { useRef, useState, useEffect, useMemo } from 'react';
+import { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 
 type Category = {
   id: number | string;
@@ -21,16 +21,19 @@ export default function CategoriesScroll({ categories }: { categories: Category[
   const [showRight, setShowRight] = useState(false);
 
   const visibleCategories = useMemo(
-    () => (Array.isArray(categories) ? categories.filter((c) => c && c.is_active !== false) : []),
+    () =>
+      Array.isArray(categories)
+        ? categories.filter((c) => c && c.is_active !== false)
+        : [],
     [categories]
   );
 
-  const checkScroll = () => {
+  const checkScroll = useCallback(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     setShowLeft(el.scrollLeft > 8);
     setShowRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
-  };
+  }, []);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -51,7 +54,7 @@ export default function CategoriesScroll({ categories }: { categories: Category[
       window.removeEventListener('resize', checkScroll);
       observer?.disconnect();
     };
-  }, [visibleCategories]);
+  }, [visibleCategories, checkScroll]);
 
   const scroll = (dir: 'left' | 'right') => {
     const el = scrollContainerRef.current;
@@ -65,19 +68,19 @@ export default function CategoriesScroll({ categories }: { categories: Category[
   if (!visibleCategories.length) return null;
 
   return (
-    <div>
+    <section aria-label="Shop by Category" className="font-sans">
       <div className="flex items-end justify-between gap-4 mb-5 md:mb-6">
-        <div>
-          <span className="inline-block text-[var(--primary)] text-[11px] md:text-xs font-kanit font-bold uppercase tracking-[0.18em] mb-1.5">
+        <div className="min-w-0">
+          <span className="inline-block text-[var(--primary)] text-[11px] md:text-xs font-semibold uppercase tracking-[0.18em] mb-1.5">
             Browse
           </span>
-          <h2 className="font-anton text-2xl md:text-3xl text-[var(--foreground)] leading-tight tracking-wide uppercase">
+          <h2 className="text-2xl md:text-3xl font-bold text-[var(--foreground)] leading-tight tracking-tight">
             Shop by Category
           </h2>
         </div>
         <Link
           href="/products"
-          className="group inline-flex items-center gap-1.5 shrink-0 font-heading font-semibold text-sm text-[var(--foreground-muted)] hover:text-[var(--primary)] transition-colors"
+          className="group inline-flex items-center gap-1.5 shrink-0 text-sm font-semibold text-[var(--foreground-muted)] hover:text-[var(--primary)] transition-colors"
         >
           View All
           <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
@@ -89,8 +92,8 @@ export default function CategoriesScroll({ categories }: { categories: Category[
           <button
             type="button"
             onClick={() => scroll('left')}
-            className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-colors"
-            aria-label="Scroll left"
+            className="absolute left-0 top-[42%] -translate-y-1/2 -translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-colors"
+            aria-label="Scroll categories left"
           >
             <ChevronLeft size={18} />
           </button>
@@ -99,8 +102,8 @@ export default function CategoriesScroll({ categories }: { categories: Category[
           <button
             type="button"
             onClick={() => scroll('right')}
-            className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-colors"
-            aria-label="Scroll right"
+            className="absolute right-0 top-[42%] -translate-y-1/2 translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-colors"
+            aria-label="Scroll categories right"
           >
             <ChevronRight size={18} />
           </button>
@@ -108,10 +111,9 @@ export default function CategoriesScroll({ categories }: { categories: Category[
 
         <div
           ref={scrollContainerRef}
-          className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide snap-x snap-mandatory"
-          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+          className="flex items-start gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {visibleCategories.map((cat) => {
+          {visibleCategories.map((cat, idx) => {
             const categoryParam = cat.slug || cat.name || String(cat.id);
             const itemCount = typeof cat.product_count === 'number' ? cat.product_count : 0;
 
@@ -119,16 +121,17 @@ export default function CategoriesScroll({ categories }: { categories: Category[
               <Link
                 key={String(cat.id)}
                 href={`/products?category=${encodeURIComponent(categoryParam)}`}
-                className="group flex-shrink-0 w-[110px] sm:w-[130px] md:w-[150px] snap-start"
+                className="group flex-shrink-0 w-[112px] sm:w-[132px] md:w-[152px] snap-start flex flex-col items-center text-center"
               >
-                <div className="relative aspect-square rounded-2xl overflow-hidden bg-[var(--background-secondary)] border border-[var(--border)] transition-[border-color,box-shadow] duration-300 group-hover:border-[var(--primary)]/40 group-hover:shadow-lg">
+                <div className="relative w-full aspect-square rounded-2xl overflow-hidden bg-[var(--background-secondary)] border border-[var(--border)] transition-[border-color,box-shadow] duration-300 group-hover:border-[var(--primary)]/40 group-hover:shadow-lg">
                   {cat.image_url ? (
                     <Image
                       src={cat.image_url}
                       alt={cat.name || 'Category'}
                       fill
+                      loading={idx < 4 ? 'eager' : 'lazy'}
                       className="object-cover transition-transform duration-500 group-hover:scale-105"
-                      sizes="(max-width: 639px) 110px, (max-width: 767px) 130px, 150px"
+                      sizes="(max-width: 639px) 112px, (max-width: 767px) 132px, 152px"
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[var(--primary)]/10 to-[var(--primary)]/5">
@@ -136,12 +139,12 @@ export default function CategoriesScroll({ categories }: { categories: Category[
                     </div>
                   )}
                 </div>
-                <div className="mt-2.5 text-center">
-                  <h3 className="font-kanit font-semibold text-[var(--foreground)] text-sm group-hover:text-[var(--primary)] transition-colors line-clamp-1">
+                <div className="mt-2.5 w-full px-1">
+                  <h3 className="font-semibold text-[var(--foreground)] text-sm group-hover:text-[var(--primary)] transition-colors line-clamp-1">
                     {cat.name || 'Category'}
                   </h3>
                   {itemCount > 0 && (
-                    <p className="text-xs text-[var(--foreground-muted)] mt-0.5">
+                    <p className="text-xs text-[var(--foreground-muted)] mt-0.5 tabular-nums">
                       {itemCount} {itemCount === 1 ? 'item' : 'items'}
                     </p>
                   )}
@@ -151,6 +154,6 @@ export default function CategoriesScroll({ categories }: { categories: Category[
           })}
         </div>
       </div>
-    </div>
+    </section>
   );
 }
