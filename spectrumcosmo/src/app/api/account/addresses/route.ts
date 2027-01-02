@@ -5,7 +5,10 @@ import { getVerifiedUser } from '@/lib/auth';
 // GET - Fetch all addresses for the user
 export async function GET(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   try {
     const sql = getDb();
@@ -24,10 +27,10 @@ export async function GET(req: NextRequest) {
         created_at,
         updated_at
       FROM addresses
-      WHERE user_id = ${user.id}
+      WHERE user_id = ${userId}::uuid
       ORDER BY is_default DESC, created_at DESC
     `;
-    
+
     return NextResponse.json(addresses);
   } catch (err) {
     console.error('Failed to fetch addresses:', err);
@@ -38,7 +41,10 @@ export async function GET(req: NextRequest) {
 // POST - Create a new address
 export async function POST(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   try {
     const {
@@ -71,7 +77,7 @@ export async function POST(req: NextRequest) {
     if (is_default) {
       await sql`
         UPDATE addresses SET is_default = FALSE
-        WHERE user_id = ${user.id}
+        WHERE user_id = ${userId}::uuid
       `;
     }
 
@@ -91,7 +97,7 @@ export async function POST(req: NextRequest) {
         created_at, 
         updated_at
       ) VALUES (
-        ${user.id}, 
+        ${userId}::uuid, 
         ${full_name.trim()}, 
         ${phone_number.trim()}, 
         ${email?.trim() || null},
@@ -121,7 +127,10 @@ export async function POST(req: NextRequest) {
 // PUT - Update an existing address
 export async function PUT(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   try {
     const {
@@ -144,13 +153,14 @@ export async function PUT(req: NextRequest) {
         { status: 400 }
       );
     }
+    const addressId = String(id);
 
     const sql = getDb();
 
     // Check if address belongs to user
     const [existing] = await sql`
       SELECT id FROM addresses
-      WHERE id = ${id} AND user_id = ${user.id}
+      WHERE id = ${addressId}::uuid AND user_id = ${userId}::uuid
     `;
 
     if (!existing) {
@@ -164,7 +174,7 @@ export async function PUT(req: NextRequest) {
     if (is_default) {
       await sql`
         UPDATE addresses SET is_default = FALSE
-        WHERE user_id = ${user.id} AND id != ${id}
+        WHERE user_id = ${userId}::uuid AND id != ${addressId}::uuid
       `;
     }
 
@@ -181,7 +191,7 @@ export async function PUT(req: NextRequest) {
         country = ${country?.trim() || 'Malawi'},
         is_default = ${is_default || false},
         updated_at = NOW()
-      WHERE id = ${id} AND user_id = ${user.id}
+      WHERE id = ${addressId}::uuid AND user_id = ${userId}::uuid
       RETURNING *
     `;
 
@@ -198,7 +208,10 @@ export async function PUT(req: NextRequest) {
 // DELETE - Remove an address
 export async function DELETE(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   try {
     const { searchParams } = new URL(req.url);
@@ -210,26 +223,22 @@ export async function DELETE(req: NextRequest) {
         { status: 400 }
       );
     }
+    const addressId = String(id);
 
     const sql = getDb();
 
-    // Check if this is the only address and it's default
+    // Check if this is the only address before deleting
     const [addressCount] = await sql`
-      SELECT COUNT(*) as count, 
-             SUM(CASE WHEN is_default THEN 1 ELSE 0 END) as default_count
+      SELECT COUNT(*) as count
       FROM addresses 
-      WHERE user_id = ${user.id}
+      WHERE user_id = ${userId}::uuid
     `;
 
-    const isOnlyAddress = parseInt(addressCount.count) === 1;
-    const isDeletingDefault = await sql`
-      SELECT is_default FROM addresses 
-      WHERE id = ${id} AND user_id = ${user.id}
-    `;
+    const isOnlyAddress = parseInt(String(addressCount?.count ?? '0'), 10) === 1;
 
     const [deleted] = await sql`
       DELETE FROM addresses
-      WHERE id = ${id} AND user_id = ${user.id}
+      WHERE id = ${addressId}::uuid AND user_id = ${userId}::uuid
       RETURNING id, is_default
     `;
 
@@ -245,9 +254,12 @@ export async function DELETE(req: NextRequest) {
       await sql`
         UPDATE addresses 
         SET is_default = TRUE 
-        WHERE user_id = ${user.id} 
-        ORDER BY created_at ASC 
-        LIMIT 1
+        WHERE id = (
+          SELECT id FROM addresses
+          WHERE user_id = ${userId}::uuid
+          ORDER BY created_at ASC
+          LIMIT 1
+        )
       `;
     }
 
