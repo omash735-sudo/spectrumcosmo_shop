@@ -4,7 +4,6 @@ import { ReactNode, useState, useEffect, useCallback } from 'react';
 import {
   LayoutDashboard,
   Package,
-  CreditCard,
   MapPin,
   Truck,
   Settings,
@@ -106,10 +105,10 @@ function AccountLayoutContent({ children }: { children: ReactNode }) {
     <>
       <div className="p-6 border-b border-[var(--border)] flex items-center gap-3">
         <div className="relative h-10 w-auto">
-          <Image 
-            src={logoSrc} 
-            alt="SpectrumCosmo" 
-            width={40} 
+          <Image
+            src={logoSrc}
+            alt="SpectrumCosmo"
+            width={40}
             height={40}
             className="h-10 w-auto"
             priority
@@ -175,7 +174,14 @@ function AccountLayoutContent({ children }: { children: ReactNode }) {
               )}
               aria-current={active ? 'page' : undefined}
             >
-              <item.icon size={18} className={active ? 'text-white' : 'text-[var(--foreground-muted)] group-hover:text-[var(--foreground)]'} />
+              <item.icon
+                size={18}
+                className={
+                  active
+                    ? 'text-white'
+                    : 'text-[var(--foreground-muted)] group-hover:text-[var(--foreground)]'
+                }
+              />
               {item.name}
               {active && (
                 <span className="ml-auto w-1.5 h-1.5 rounded-full bg-white/70" aria-hidden="true"></span>
@@ -211,15 +217,15 @@ function AccountLayoutContent({ children }: { children: ReactNode }) {
 
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-50 md:hidden">
-            <div 
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm" 
+            <div
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
               onClick={() => setMobileMenuOpen(false)}
               aria-hidden="true"
             />
             <div className="absolute left-0 top-0 bottom-0 w-[80%] max-w-sm bg-[var(--background-card)] shadow-2xl flex flex-col animate-in slide-in-from-left duration-300 border-r border-[var(--border)]">
               <div className="flex justify-end p-4">
-                <button 
-                  onClick={() => setMobileMenuOpen(false)} 
+                <button
+                  onClick={() => setMobileMenuOpen(false)}
                   className="p-1 rounded-full hover:bg-[var(--background-secondary)]"
                   aria-label="Close mobile menu"
                 >
@@ -242,6 +248,13 @@ function AccountLayoutContent({ children }: { children: ReactNode }) {
 }
 
 export default function AccountLayout({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const isPublicTracking = pathname?.startsWith('/account/tracking');
+
+  if (isPublicTracking) {
+    return <AccountLayoutContent>{children}</AccountLayoutContent>;
+  }
+
   return (
     <RequireAuth>
       <AccountLayoutContent>{children}</AccountLayoutContent>
