@@ -16,34 +16,50 @@ export default function RequireAuth({ children, requireAdmin = false }: RequireA
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   useEffect(() => {
+    let active = true;
+
     const checkAuth = async () => {
       try {
-        let token: string | null = null;
-        const cookieName = requireAdmin ? 'admin_token' : 'user_token';
-        
-        if (typeof document !== 'undefined') {
-          const cookieMatch = document.cookie.match(
-            new RegExp(`(^| )${cookieName}=([^;]+)`)
-          );
-          token = cookieMatch ? cookieMatch[2] : null;
-        }
+        const endpoint = requireAdmin ? '/api/admin/auth/me' : '/api/auth/me';
+        const res = await fetch(endpoint, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
 
-        if (token) {
-          setIsAuthenticated(true);
-        } else {
+        if (!active) return;
+
+        if (!res.ok) {
+          setIsAuthenticated(false);
           const loginPath = requireAdmin ? '/admin/login' : '/auth/login';
           router.replace(`${loginPath}?redirect=${encodeURIComponent(pathname)}`);
+          return;
         }
+
+        const data = await res.json();
+        const user = data?.user;
+
+        if (!user || (requireAdmin && !user.isAdmin && !user.is_admin)) {
+          setIsAuthenticated(false);
+          const loginPath = requireAdmin ? '/admin/login' : '/auth/login';
+          router.replace(`${loginPath}?redirect=${encodeURIComponent(pathname)}`);
+          return;
+        }
+
+        setIsAuthenticated(true);
       } catch (error) {
+        if (!active) return;
         console.error('Auth check failed:', error);
         const loginPath = requireAdmin ? '/admin/login' : '/auth/login';
         router.replace(`${loginPath}?redirect=${encodeURIComponent(pathname)}`);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     checkAuth();
+    return () => {
+      active = false;
+    };
   }, [router, pathname, requireAdmin]);
 
   if (isLoading) {
