@@ -3,15 +3,15 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { FolderOpen, ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react';
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 
 type Category = {
   id: number | string;
   name: string;
-  slug: string;
+  slug?: string;
   image_url?: string | null;
-  is_active: boolean;
-  sort_order: number;
+  is_active?: boolean;
+  sort_order?: number;
   product_count?: number;
 };
 
@@ -19,6 +19,11 @@ export default function CategoriesScroll({ categories }: { categories: Category[
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [showLeft, setShowLeft] = useState(false);
   const [showRight, setShowRight] = useState(false);
+
+  const visibleCategories = useMemo(
+    () => (Array.isArray(categories) ? categories.filter((c) => c && c.is_active !== false) : []),
+    [categories]
+  );
 
   const checkScroll = () => {
     const el = scrollContainerRef.current;
@@ -31,13 +36,22 @@ export default function CategoriesScroll({ categories }: { categories: Category[
     const el = scrollContainerRef.current;
     if (!el) return;
     checkScroll();
-    el.addEventListener('scroll', checkScroll);
+
+    el.addEventListener('scroll', checkScroll, { passive: true });
     window.addEventListener('resize', checkScroll);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(checkScroll);
+      observer.observe(el);
+    }
+
     return () => {
       el.removeEventListener('scroll', checkScroll);
       window.removeEventListener('resize', checkScroll);
+      observer?.disconnect();
     };
-  }, [categories]);
+  }, [visibleCategories]);
 
   const scroll = (dir: 'left' | 'right') => {
     const el = scrollContainerRef.current;
@@ -48,7 +62,7 @@ export default function CategoriesScroll({ categories }: { categories: Category[
     });
   };
 
-  if (!categories?.length) return null;
+  if (!visibleCategories.length) return null;
 
   return (
     <div>
@@ -73,8 +87,9 @@ export default function CategoriesScroll({ categories }: { categories: Category[
       <div className="relative">
         {showLeft && (
           <button
+            type="button"
             onClick={() => scroll('left')}
-            className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-all"
+            className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-colors"
             aria-label="Scroll left"
           >
             <ChevronLeft size={18} />
@@ -82,8 +97,9 @@ export default function CategoriesScroll({ categories }: { categories: Category[
         )}
         {showRight && (
           <button
+            type="button"
             onClick={() => scroll('right')}
-            className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-all"
+            className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-3 z-10 hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-[var(--background-card)] border border-[var(--border)] shadow-md hover:bg-[var(--primary)] hover:text-white hover:border-[var(--primary)] transition-colors"
             aria-label="Scroll right"
           >
             <ChevronRight size={18} />
@@ -95,39 +111,44 @@ export default function CategoriesScroll({ categories }: { categories: Category[
           className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-hide snap-x snap-mandatory"
           style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
         >
-          {categories.map((cat) => (
-            <Link
-              key={cat.id}
-              href={`/products?category=${encodeURIComponent(cat.name)}`}
-              className="group flex-shrink-0 w-[110px] sm:w-[130px] md:w-[150px] snap-start"
-            >
-              <div className="relative aspect-square rounded-2xl overflow-hidden bg-[var(--background-secondary)] border border-[var(--border)] transition-all duration-300 group-hover:border-[var(--primary)]/40 group-hover:shadow-lg">
-                {cat.image_url ? (
-                  <Image
-                    src={cat.image_url}
-                    alt={cat.name}
-                    fill
-                    className="object-cover transition-transform duration-500 group-hover:scale-105"
-                    sizes="150px"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[var(--primary)]/10 to-[var(--primary)]/5">
-                    <FolderOpen size={26} className="text-[var(--primary)]" />
-                  </div>
-                )}
-              </div>
-              <div className="mt-2.5 text-center">
-                <h3 className="font-kanit font-semibold text-[var(--foreground)] text-sm group-hover:text-[var(--primary)] transition-colors line-clamp-1">
-                  {cat.name}
-                </h3>
-                {typeof cat.product_count === 'number' && cat.product_count > 0 && (
-                  <p className="text-xs text-[var(--foreground-muted)] mt-0.5">
-                    {cat.product_count} items
-                  </p>
-                )}
-              </div>
-            </Link>
-          ))}
+          {visibleCategories.map((cat) => {
+            const categoryParam = cat.slug || cat.name || String(cat.id);
+            const itemCount = typeof cat.product_count === 'number' ? cat.product_count : 0;
+
+            return (
+              <Link
+                key={String(cat.id)}
+                href={`/products?category=${encodeURIComponent(categoryParam)}`}
+                className="group flex-shrink-0 w-[110px] sm:w-[130px] md:w-[150px] snap-start"
+              >
+                <div className="relative aspect-square rounded-2xl overflow-hidden bg-[var(--background-secondary)] border border-[var(--border)] transition-[border-color,box-shadow] duration-300 group-hover:border-[var(--primary)]/40 group-hover:shadow-lg">
+                  {cat.image_url ? (
+                    <Image
+                      src={cat.image_url}
+                      alt={cat.name || 'Category'}
+                      fill
+                      className="object-cover transition-transform duration-500 group-hover:scale-105"
+                      sizes="(max-width: 639px) 110px, (max-width: 767px) 130px, 150px"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[var(--primary)]/10 to-[var(--primary)]/5">
+                      <FolderOpen size={26} className="text-[var(--primary)]" />
+                    </div>
+                  )}
+                </div>
+                <div className="mt-2.5 text-center">
+                  <h3 className="font-kanit font-semibold text-[var(--foreground)] text-sm group-hover:text-[var(--primary)] transition-colors line-clamp-1">
+                    {cat.name || 'Category'}
+                  </h3>
+                  {itemCount > 0 && (
+                    <p className="text-xs text-[var(--foreground-muted)] mt-0.5">
+                      {itemCount} {itemCount === 1 ? 'item' : 'items'}
+                    </p>
+                  )}
+                </div>
+              </Link>
+            );
+          })}
         </div>
       </div>
     </div>
