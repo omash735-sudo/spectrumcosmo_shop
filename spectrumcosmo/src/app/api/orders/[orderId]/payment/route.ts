@@ -1,6 +1,9 @@
-// app/api/orders/[orderId]/payment/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryOne, queryAsArray } from '@/lib/db';
+import { getVerifiedUser } from '@/lib/auth';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function GET(
   req: NextRequest,
@@ -8,30 +11,36 @@ export async function GET(
 ) {
   try {
     const { orderId } = await params;
-    const sql = getDb();
-
-    // STEP 1: Check if order exists
-    const orderCheck = await queryOne<{ id: string }>`
-      SELECT id::text FROM orders WHERE id::text = ${orderId}
-    `;
-
-    if (!orderCheck) {
-      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    if (!UUID_REGEX.test(orderId)) {
+      return NextResponse.json({ error: 'Invalid orderId format' }, { status: 400 });
     }
 
-    // STEP 2: Get order with provider info
+    const token = (req.nextUrl.searchParams.get('token') || '').trim();
+    const sql = getDb();
+
     const order = await queryOne<{
       id: string;
+      user_id: string | null;
+      receipt_token: string | null;
       customer_name: string;
       customer_email: string;
       phone_number: string;
+      subtotal: number | null;
+      shipping_cost: number | null;
+      discount_amount: number | null;
       total_amount: number;
       currency: string;
+      status: string;
       payment_status: string;
       payment_method: string;
       payment_provider_id: string | null;
       proof_of_payment_url: string | null;
       payment_note: string | null;
+      promo_code: string | null;
+      referral_code: string | null;
+      delivery_method: string | null;
+      created_at: string;
+      expires_at: string;
       provider_name: string | null;
       provider_type: string | null;
       provider_category: string | null;
@@ -40,169 +49,147 @@ export async function GET(
       branch: string | null;
       instructions: string | null;
     }>`
-      SELECT 
+      SELECT
         o.id::text,
+        o.user_id::text,
+        o.receipt_token,
         o.customer_name,
         o.customer_email,
         o.phone_number,
+        o.subtotal,
+        o.shipping_cost,
+        o.discount_amount,
         o.total_amount,
         o.currency,
+        o.status,
         o.payment_status,
         o.payment_method,
         o.payment_provider_id,
         o.proof_of_payment_url,
         o.payment_note,
-        p.name as provider_name,
-        p.type as provider_type,
-        p.category as provider_category,
+        o.promo_code,
+        o.referral_code,
+        o.delivery_method,
+        o.created_at,
+        o.expires_at,
+        p.name AS provider_name,
+        p.type AS provider_type,
+        p.category AS provider_category,
         p.account_name,
         p.account_number,
         p.branch,
         p.instructions
       FROM orders o
       LEFT JOIN payment_providers p ON p.id = o.payment_provider_id
-      WHERE o.id::text = ${orderId}
+      WHERE o.id = ${orderId}::uuid
+      LIMIT 1
     `;
 
     if (!order) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
-    // STEP 3: Get order items
-    let items: any[] = [];
-    try {
-      items = await queryAsArray<{
-        id: number;
-        product_name: string;
-        quantity: number;
-        unit_price: number;
-        subtotal: number;
-        custom_details: string | null;
-      }>`
-        SELECT 
-          id,
-          product_name,
-          quantity,
-          unit_price_usd as unit_price,
-          subtotal_usd as subtotal,
-          custom_details
-        FROM order_items
-        WHERE order_id::text = ${orderId}
-      `;
-    } catch (err) {
-      items = [];
+    let isAuthorized = false;
+    if (token && order.receipt_token && token === order.receipt_token) {
+      isAuthorized = true;
+    }
+    if (!isAuthorized) {
+      try {
+        const auth = await getVerifiedUser(req);
+        if (!auth?.error && auth?.user?.id && order.user_id === String(auth.user.id)) {
+          isAuthorized = true;
+        }
+      } catch {
+        // Ignore auth check failures
+      }
     }
 
-    // STEP 4: Get order details
-    let orderDetails: any = null;
-    try {
-      orderDetails = await queryOne<{
-        subtotal: number;
-        shipping_cost: number;
-        discount_amount: number;
-        promo_code: string | null;
-        promo_discount: number | null;
-        referral_code: string | null;
-        created_at: string;
-        expires_at: string;
-        delivery_quote_status: string | null;
-        quoted_delivery_fee: number | null;
-        status: string;
-        delivery_method: string | null;
-      }>`
-        SELECT 
-          subtotal,
-          shipping_cost,
-          discount_amount,
-          promo_code,
-          promo_discount,
-          referral_code,
-          created_at,
-          expires_at,
-          delivery_quote_status,
-          quoted_delivery_fee,
-          status,
-          delivery_method
-        FROM orders
-        WHERE id::text = ${orderId}
-      `;
-    } catch (err) {
-      orderDetails = null;
+    if (!isAuthorized) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    // STEP 5: Get payment confirmations
-    let confirmations: any[] = [];
-    try {
-      confirmations = await queryAsArray<any>`
-        SELECT * FROM payment_confirmation
-        WHERE order_id = ${orderId}
-        ORDER BY submitted_at DESC
-      `;
-    } catch (err) {
-      confirmations = [];
-    }
+    const items = await queryAsArray<{
+      id: number;
+      product_name: string;
+      quantity: number;
+      unit_price: number;
+      subtotal: number;
+      custom_details: string | null;
+    }>`
+      SELECT
+        id,
+        product_name,
+        quantity,
+        unit_price_usd AS unit_price,
+        subtotal_usd AS subtotal,
+        custom_details
+      FROM order_items
+      WHERE order_id = ${orderId}::uuid
+    `.catch(() => []);
 
-    // STEP 6: Build response
-    const displayCurrency = order.currency || 'MWK';
+    const confirmations = await queryAsArray<any>`
+      SELECT id, submitted_at, status, transaction_reference, note
+      FROM payment_confirmation
+      WHERE order_id = ${orderId}::uuid
+      ORDER BY submitted_at DESC
+    `.catch(() => []);
 
-    const responseData = {
-      order: {
-        id: order.id,
-        customer_name: order.customer_name,
-        customer_email: order.customer_email,
-        customer_phone: order.phone_number,
-        total_amount: order.total_amount,
-        subtotal: orderDetails?.subtotal || 0,
-        shipping_cost: orderDetails?.shipping_cost || 0,
-        discount_amount: orderDetails?.discount_amount || 0,
-        payment_status: order.payment_status,
-        payment_method: order.payment_method,
-        status: orderDetails?.status || 'pending',
-        promo_code: orderDetails?.promo_code || null,
-        promo_discount: orderDetails?.promo_discount || null,
-        referral_code: orderDetails?.referral_code || null,
-        created_at: orderDetails?.created_at || new Date().toISOString(),
-        expires_at: orderDetails?.expires_at || new Date(Date.now() + 30 * 60 * 1000).toISOString(),
-        delivery_quote_status: orderDetails?.delivery_quote_status || null,
-        quoted_delivery_fee: orderDetails?.quoted_delivery_fee || null,
-        delivery_method: orderDetails?.delivery_method || null,
-        currency: displayCurrency,
-        display_amount: order.total_amount,
-        receiving_currency: 'MWK',
-        receiving_amount: order.total_amount,
+    const totalAmount = Number(order.total_amount ?? 0);
+
+    return NextResponse.json(
+      {
+        order: {
+          id: order.id,
+          customer_name: order.customer_name,
+          customer_email: order.customer_email,
+          customer_phone: order.phone_number,
+          subtotal: Number(order.subtotal ?? 0),
+          shipping_cost: Number(order.shipping_cost ?? 0),
+          discount_amount: Number(order.discount_amount ?? 0),
+          total_amount: totalAmount,
+          payment_status: order.payment_status,
+          payment_method: order.payment_method,
+          status: order.status,
+          promo_code: order.promo_code,
+          referral_code: order.referral_code,
+          delivery_method: order.delivery_method,
+          created_at: order.created_at,
+          expires_at: order.expires_at,
+          currency: order.currency || 'MWK',
+          display_amount: totalAmount,
+          receiving_currency: 'MWK',
+          receiving_amount: totalAmount,
+        },
+        provider: order.provider_name
+          ? {
+              name: order.provider_name,
+              type: order.provider_type,
+              category: order.provider_category,
+              account_name: order.account_name,
+              account_number: order.account_number,
+              branch: order.branch,
+              instructions: order.instructions,
+              logo_url: null,
+            }
+          : null,
+        existing_proof: order.proof_of_payment_url,
+        existing_note: order.payment_note,
+        existing_transaction_ref: null,
+        items: items.map((item) => ({
+          id: String(item.id),
+          product_name: item.product_name,
+          quantity: item.quantity,
+          unit_price: Number(item.unit_price ?? 0),
+          total_price: Number(item.subtotal ?? 0),
+          image_url: '',
+          custom_details: item.custom_details,
+        })),
+        confirmations,
       },
-      provider: order.provider_name ? {
-        name: order.provider_name,
-        type: order.provider_type,
-        category: order.provider_category,
-        account_name: order.account_name,
-        account_number: order.account_number,
-        branch: order.branch,
-        instructions: order.instructions,
-        logo_url: null,
-      } : null,
-      existing_proof: order.proof_of_payment_url,
-      existing_note: order.payment_note,
-      existing_transaction_ref: null,
-      items: items.map(item => ({
-        id: String(item.id),
-        product_name: item.product_name,
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-        total_price: item.subtotal,
-        image_url: '',
-        custom_details: item.custom_details,
-      })),
-      confirmations: confirmations,
-    };
-
-    return NextResponse.json(responseData);
-
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (err) {
-    const errorMessage = process.env.NODE_ENV === 'production'
-      ? 'Internal server error'
-      : err instanceof Error ? err.message : 'Unknown error';
-
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    console.error('GET /api/orders/[orderId]/payment error:', err);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
