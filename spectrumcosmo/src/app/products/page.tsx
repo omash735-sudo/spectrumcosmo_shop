@@ -1,30 +1,42 @@
- 'use client';
+'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
-import ProductCard from '@/components/storefront/ProductCard';
+import ProductCard, { ProductCardProduct } from '@/components/storefront/ProductCard';
 
-interface CatalogProduct {
+interface CatalogProduct extends ProductCardProduct {
   id: string;
-  name: string;
+  name?: string | null;
   description?: string | null;
-  price: number;
-  compare_price?: number | null;
+  price: number | string;
+  compare_price?: number | string | null;
   currency?: string;
   image_url?: string | null;
-  category_id?: string | null;
+  category_id?: string | number | null;
   category_name?: string | null;
-  stock_quantity?: number;
+  category_slug?: string | null;
+  stock_quantity?: number | string | null;
   is_featured?: boolean;
 }
 
 interface CategoryOption {
-  id: string;
+  id: string | number;
   name: string;
+  slug?: string;
 }
 
 const SEARCH_URL_DEBOUNCE_MS = 275;
+
+function matchesSelectedCategoryOption(cat: CategoryOption, selected: string): boolean {
+  if (!selected || selected === 'all') return false;
+  const normalized = selected.trim().toLowerCase();
+  return (
+    String(cat.id) === selected ||
+    String(cat.name || '').trim().toLowerCase() === normalized ||
+    String(cat.slug || '').trim().toLowerCase() === normalized
+  );
+}
 
 function ProductsCatalogContent() {
   const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
@@ -97,11 +109,21 @@ function ProductsCatalogContent() {
 
         if (productsRes.ok) {
           const pData = await productsRes.json();
-          if (!cancelled) setProducts(pData.products || pData || []);
+          const list = Array.isArray(pData)
+            ? pData
+            : Array.isArray(pData?.products)
+            ? pData.products
+            : [];
+          if (!cancelled) setProducts(list);
         }
         if (categoriesRes.ok) {
           const cData = await categoriesRes.json();
-          if (!cancelled) setCategories(cData.categories || cData || []);
+          const list = Array.isArray(cData)
+            ? cData
+            : Array.isArray(cData?.categories)
+            ? cData.categories
+            : [];
+          if (!cancelled) setCategories(list);
         }
       } catch (err) {
         console.error('Failed to load catalog:', err);
@@ -118,16 +140,32 @@ function ProductsCatalogContent() {
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
+    const normalizedCategory = selectedCategory.trim().toLowerCase();
+
+    const matchedOption = categories.find((cat) =>
+      matchesSelectedCategoryOption(cat, selectedCategory)
+    );
+
     const list = products.filter((item) => {
+      if (!item) return false;
+
+      const itemCatId = String(item.category_id ?? '');
+      const itemCatName = String(item.category_name ?? '').trim().toLowerCase();
+      const itemCatSlug = String(item.category_slug ?? '').trim().toLowerCase();
+
       const matchesCategory =
         selectedCategory === 'all' ||
-        String(item.category_id || '') === selectedCategory ||
-        String(item.category_name || '').toLowerCase() === selectedCategory.toLowerCase();
+        itemCatId === selectedCategory ||
+        itemCatName === normalizedCategory ||
+        itemCatSlug === normalizedCategory ||
+        (matchedOption
+          ? itemCatId === String(matchedOption.id) ||
+            itemCatName === String(matchedOption.name || '').trim().toLowerCase()
+          : false);
 
-      const matchesSearch =
-        !q ||
-        item.name.toLowerCase().includes(q) ||
-        (item.description || '').toLowerCase().includes(q);
+      const itemName = String(item.name ?? '').toLowerCase();
+      const itemDesc = String(item.description ?? '').toLowerCase();
+      const matchesSearch = !q || itemName.includes(q) || itemDesc.includes(q);
 
       return matchesCategory && matchesSearch;
     });
@@ -141,7 +179,7 @@ function ProductsCatalogContent() {
     return [...list].sort(
       (a, b) => Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured))
     );
-  }, [products, selectedCategory, searchTerm, sortBy]);
+  }, [products, categories, selectedCategory, searchTerm, sortBy]);
 
   const handleClearFilters = () => {
     clearPendingSearchSync();
@@ -220,23 +258,27 @@ function ProductsCatalogContent() {
           >
             All
           </button>
-          {categories.map((cat) => (
-            <button
-              type="button"
-              key={cat.id}
-              onClick={() => {
-                setSelectedCategory(cat.id);
-                syncUrl(cat.id, searchTerm, sortBy);
-              }}
-              className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition ${
-                selectedCategory === cat.id
-                  ? 'bg-[var(--primary)] text-white'
-                  : 'bg-[var(--background-secondary)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
-              }`}
-            >
-              {cat.name}
-            </button>
-          ))}
+          {categories.map((cat) => {
+            const isActive = matchesSelectedCategoryOption(cat, selectedCategory);
+            const nextValue = cat.slug || String(cat.id);
+            return (
+              <button
+                type="button"
+                key={String(cat.id)}
+                onClick={() => {
+                  setSelectedCategory(nextValue);
+                  syncUrl(nextValue, searchTerm, sortBy);
+                }}
+                className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition ${
+                  isActive
+                    ? 'bg-[var(--primary)] text-white'
+                    : 'bg-[var(--background-secondary)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
+                }`}
+              >
+                {cat.name}
+              </button>
+            );
+          })}
 
           {hasActiveFilters && (
             <button
@@ -274,7 +316,7 @@ function ProductsCatalogContent() {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
             {filteredProducts.map((product) => (
-              <ProductCard key={product.id} product={product as any} />
+              <ProductCard key={String(product.id)} product={product} />
             ))}
           </div>
         )}
