@@ -170,7 +170,7 @@ export default function CheckoutPage() {
     [items]
   );
 
-  // Re-check applied promo if cart subtotal changes
+  // Reset applied promo if cart subtotal changes
   useEffect(() => {
     if (!appliedPromoCode) return;
     setAppliedPromoCode(null);
@@ -178,10 +178,11 @@ export default function CheckoutPage() {
     setPromoFeedback({ ok: false, text: 'Cart changed — re-apply promo code.' });
   }, [subtotalMwk, appliedPromoCode]);
 
+  const effectiveDiscountMwk = appliedPromoCode ? promoDiscountMwk : 0;
   const subtotalDisplay = useMemo(() => subtotalMwk * fxRate, [subtotalMwk, fxRate]);
   const discountDisplay = useMemo(
-    () => Math.min(subtotalDisplay, promoDiscountMwk * fxRate),
-    [subtotalDisplay, promoDiscountMwk, fxRate]
+    () => Math.min(subtotalDisplay, effectiveDiscountMwk * fxRate),
+    [subtotalDisplay, effectiveDiscountMwk, fxRate]
   );
   const deliveryFee = 0; // Confirmed by server / courier quote
   const finalTotalDisplay = Math.max(0, subtotalDisplay - discountDisplay + deliveryFee);
@@ -214,12 +215,13 @@ export default function CheckoutPage() {
       }
 
       const discountMwk = Math.max(0, Math.min(subtotalMwk, Number(data.discountAmount ?? 0)));
-      setPromoCode(code);
-      setAppliedPromoCode(data.promoCode?.code || code);
+      const normalizedCode = data.promoCode?.code || code;
+      setPromoCode(normalizedCode);
+      setAppliedPromoCode(normalizedCode);
       setPromoDiscountMwk(discountMwk);
       setPromoFeedback({
         ok: true,
-        text: `Applied ${data.promoCode?.code || code} (-${formatCurrencyAmount(discountMwk * fxRate, currency)})`,
+        text: `Applied ${normalizedCode} (-${formatCurrencyAmount(discountMwk * fxRate, currency)})`,
       });
       toast.success('Promo code applied');
     } catch {
@@ -308,12 +310,11 @@ export default function CheckoutPage() {
       const isAutomated =
         selectedPaymentProvider.type === 'automatic' || AUTO_PROVIDERS.has(providerKey);
 
-      const totalMwk = Math.max(0, subtotalMwk - promoDiscountMwk + deliveryFee);
+      const totalMwk = Math.max(0, subtotalMwk - effectiveDiscountMwk + deliveryFee);
 
       const payload = {
         customer_name: form.name.trim(),
-        customer_email:
-          form.email.trim() || `${form.phone.replace(/\D/g, '')}@guest.spectrumcosmo.shop`,
+        customer_email: form.email.trim() || undefined,
         phone_number: form.phone.trim(),
         delivery_address: form.location.trim(),
         notes: form.notes.trim(),
@@ -324,11 +325,11 @@ export default function CheckoutPage() {
         tx_ref: attemptTxRef,
         idempotency_key: attemptTxRef,
         subtotal: subtotalMwk,
-        discount_amount: promoDiscountMwk,
+        discount_amount: effectiveDiscountMwk,
         delivery_fee: deliveryFee,
         tax_amount: 0,
         total_amount: totalMwk,
-        promo_code: appliedPromoCode || promoCode.trim().toUpperCase() || undefined,
+        promo_code: appliedPromoCode || undefined,
         referral_code: referralCode.trim().toUpperCase() || undefined,
         items: items.map((item) => {
           const raw = item as any;
@@ -623,7 +624,9 @@ export default function CheckoutPage() {
                   onClick={() => setShowPromoBox((v) => !v)}
                   className="text-xs font-medium text-[var(--primary)] hover:underline"
                 >
-                  {showPromoBox ? 'Hide promo / referral codes' : 'Have a promo, reward, or referral code?'}
+                  {showPromoBox
+                    ? 'Hide promo / referral codes'
+                    : 'Have a promo, reward, or referral code?'}
                 </button>
 
                 {showPromoBox && (
@@ -685,9 +688,7 @@ export default function CheckoutPage() {
                 </div>
                 {discountDisplay > 0 && (
                   <div className="flex justify-between text-emerald-600">
-                    <span>
-                      Discount{appliedPromoCode ? ` (${appliedPromoCode})` : ''}
-                    </span>
+                    <span>Discount{appliedPromoCode ? ` (${appliedPromoCode})` : ''}</span>
                     <span className="tabular-nums">
                       -{formatCurrencyAmount(discountDisplay, currency)}
                     </span>
