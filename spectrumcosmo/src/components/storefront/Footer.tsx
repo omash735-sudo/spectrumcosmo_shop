@@ -1,6 +1,6 @@
-'use client'
+'use client';
 
-import Link from 'next/link'
+import Link from 'next/link';
 import {
   Instagram,
   Twitter,
@@ -14,26 +14,26 @@ import {
   Smartphone,
   Handshake,
   MapPin,
-} from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useTheme } from 'next-themes'
-import { useSettings } from './SettingsProvider'
-import { useAppMode } from '@/hooks/useAppMode'
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useTheme } from 'next-themes';
+import { useSettings } from './SettingsProvider';
+import { useAppMode } from '@/hooks/useAppMode';
 
 type SocialLinks = {
-  instagram: string
-  twitter: string
-  facebook: string
-  tiktok: string
-  whatsapp: string
-  email: string
-}
+  instagram: string;
+  twitter: string;
+  facebook: string;
+  tiktok: string;
+  whatsapp: string;
+  email: string;
+};
 
 export default function Footer() {
-  const { theme, systemTheme } = useTheme()
-  const { settings } = useSettings()
-  const { isAppMode } = useAppMode()
-  const [mounted, setMounted] = useState(false)
+  const { theme, systemTheme } = useTheme();
+  const { settings } = useSettings();
+  const { isAppMode } = useAppMode();
+  const [mounted, setMounted] = useState(false);
   const [links, setLinks] = useState<SocialLinks>({
     instagram: '',
     twitter: '',
@@ -41,117 +41,96 @@ export default function Footer() {
     tiktok: '',
     whatsapp: '',
     email: settings?.store_email || 'spectrumcosmo01@gmail.com',
-  })
-  const [emailSub, setEmailSub] = useState('')
-  const [subStatus, setSubStatus] = useState<{ type: 'success' | 'error'; msg: string } | null>(null)
-  const [checking, setChecking] = useState(false)
-  const [submitting, setSubmitting] = useState(false)
+  });
+  const [emailSub, setEmailSub] = useState('');
+  const [subStatus, setSubStatus] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    setMounted(true)
-  }, [])
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
-    fetch('/api/admin/social-links')
+    let active = true;
+    // Public endpoint — /api/admin/social-links is blocked by middleware (401) for guests
+    fetch('/api/social-links')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!data) return
-        setLinks((prev) => ({ ...prev, ...data }))
+        if (active && data) setLinks((prev) => ({ ...prev, ...data }));
       })
-      .catch(() => null)
-  }, [])
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (settings?.store_email) {
-      setLinks((prev) => ({ ...prev, email: settings.store_email }))
+      setLinks((prev) => ({ ...prev, email: settings.store_email }));
     }
-  }, [settings?.store_email])
+  }, [settings?.store_email]);
 
-  if (isAppMode) {
-    return null
-  }
+  if (isAppMode) return null;
 
-  const currentTheme = mounted ? (theme === 'system' ? systemTheme : theme) : 'light'
-  const isDark = currentTheme === 'dark'
+  const currentTheme = mounted ? (theme === 'system' ? systemTheme : theme) : 'light';
+  const isDark = currentTheme === 'dark';
 
   const logoSvgSrc = isDark
     ? 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426887/spectrumcosmo_mark_white_lnavri.svg'
-    : 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_black_fahcqs.svg'
+    : 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_black_fahcqs.svg';
 
   const logoPngSrc = isDark
     ? 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_white_1024px_mppdiq.png'
-    : 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426890/spectrumcosmo_mark_black_1024px_cwui04.png'
-
-  const checkSubscriptionStatus = async (email: string) => {
-    if (!email || !email.includes('@')) return
-    setChecking(true)
-    try {
-      const res = await fetch(`/api/subscribe?email=${encodeURIComponent(email)}`)
-      const data = await res.json()
-      if (data.subscribed) {
-        setSubStatus({ type: 'error', msg: 'This email is already subscribed!' })
-      } else if (subStatus?.type === 'error' && subStatus.msg.includes('already subscribed')) {
-        setSubStatus(null)
-      }
-    } catch {
-      // Silent fail
-    } finally {
-      setChecking(false)
-    }
-  }
+    : 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426890/spectrumcosmo_mark_black_1024px_cwui04.png';
 
   const handleSubscribe = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!emailSub.trim()) {
-      setSubStatus({ type: 'error', msg: 'Please enter an email address' })
-      return
+    e.preventDefault();
+    const trimmed = emailSub.trim();
+    if (!trimmed) {
+      setSubStatus({ type: 'error', msg: 'Please enter an email address' });
+      return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailSub)) {
-      setSubStatus({ type: 'error', msg: 'Invalid email format' })
-      return
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setSubStatus({ type: 'error', msg: 'Invalid email format' });
+      return;
     }
 
-    setSubmitting(true)
-    setSubStatus(null)
+    setSubmitting(true);
+    setSubStatus(null);
 
     try {
-      const checkRes = await fetch(`/api/subscribe?email=${encodeURIComponent(emailSub)}`)
-      const checkData = await checkRes.json()
-      if (checkData.subscribed) {
-        setSubStatus({ type: 'error', msg: 'This email is already subscribed!' })
-        setSubmitting(false)
-        return
-      }
-
       const res = await fetch('/api/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailSub }),
-      })
+        body: JSON.stringify({ email: trimmed }),
+      });
 
       if (res.ok) {
-        setSubStatus({ type: 'success', msg: 'Subscribed! Check your inbox.' })
-        setEmailSub('')
+        setSubStatus({ type: 'success', msg: 'Subscribed! Check your inbox.' });
+        setEmailSub('');
       } else {
-        const err = await res.json()
-        setSubStatus({ type: 'error', msg: err.error || 'Subscription failed' })
+        const err = await res.json().catch(() => null);
+        setSubStatus({
+          type: 'error',
+          msg: err?.error || (res.status === 409 ? 'This email is already subscribed!' : 'Subscription failed'),
+        });
       }
     } catch {
-      setSubStatus({ type: 'error', msg: 'Something went wrong. Please try again.' })
+      setSubStatus({ type: 'error', msg: 'Something went wrong. Please try again.' });
     } finally {
-      setSubmitting(false)
+      setSubmitting(false);
     }
-  }
+  };
 
   const quickLinks = [
     { href: '/', label: 'Home' },
     { href: '/products', label: 'Products' },
+    { href: '/account/tracking', label: 'Track Order' },
     { href: '/reviews', label: 'Reviews' },
     { href: '/account', label: 'Account' },
     { href: '/contact', label: 'Contact' },
     { href: '/faq', label: 'FAQ' },
-    { href: '/newsletter', label: 'Newsletter' },
-  ]
+  ];
 
   const socialLinks = [
     { key: 'instagram', icon: Instagram, color: 'hover:bg-gradient-to-br from-pink-500 to-orange-500' },
@@ -159,19 +138,19 @@ export default function Footer() {
     { key: 'facebook', icon: Facebook, color: 'hover:bg-blue-600' },
     { key: 'tiktok', icon: Music2, color: 'hover:bg-black' },
     { key: 'whatsapp', icon: MessageCircle, color: 'hover:bg-green-500' },
-  ]
+  ];
 
   const paymentIcons = [
     { icon: CreditCard, name: 'Card' },
     { icon: Smartphone, name: 'Mobile Money' },
     { icon: Handshake, name: 'Cash' },
-  ]
+  ];
 
-  const companyName = settings?.store_name || 'SpectrumCosmo'
-  const companyAddress = settings?.store_address || 'Lilongwe, Malawi'
-  const companyEmail = settings?.store_email || 'spectrumcosmo01@gmail.com'
-  const companyPhone = settings?.store_phone || '+265 893 16 02 02'
-  const footerCopyright = settings?.footer_copyright || 'All rights reserved.'
+  const companyName = settings?.store_name || 'SpectrumCosmo';
+  const companyAddress = settings?.store_address || 'Blantyre & Lilongwe, Malawi';
+  const companyEmail = settings?.store_email || 'spectrumcosmo01@gmail.com';
+  const companyPhone = settings?.store_phone || '+265 893 16 02 02';
+  const footerCopyright = settings?.footer_copyright || 'All rights reserved.';
 
   return (
     <footer className="bg-[var(--background-secondary)] text-[var(--foreground)] mt-20 border-t border-[var(--border)]">
@@ -181,14 +160,14 @@ export default function Footer() {
             <div className="text-center md:text-left">
               <div className="inline-flex items-center gap-1.5 sm:gap-2 bg-[var(--primary)]/20 px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-full mb-2 sm:mb-3">
                 <span className="text-[10px] sm:text-xs font-medium text-[var(--primary)]">
-                  Get 10% off on your first purchase
+                  Get 10% off your first purchase
                 </span>
               </div>
               <h3 className="text-base sm:text-xl font-bold text-[var(--foreground)]">
-                Subscribe for exclusive offers
+                Subscribe for exclusive drops
               </h3>
               <p className="text-xs sm:text-sm text-[var(--foreground-muted)] mt-0.5 sm:mt-1">
-                Anime news, drops & 10% off your first order
+                Anime merch drops in Blantyre &amp; Lilongwe + 10% off
               </p>
             </div>
 
@@ -198,7 +177,6 @@ export default function Footer() {
                   type="email"
                   value={emailSub}
                   onChange={(e) => setEmailSub(e.target.value)}
-                  onBlur={() => checkSubscriptionStatus(emailSub)}
                   placeholder="Your email address"
                   className="flex-1 px-3 sm:px-4 py-2.5 sm:py-3 rounded-l-xl bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--primary)] placeholder-[var(--foreground-muted)] min-h-[44px]"
                   required
@@ -217,11 +195,6 @@ export default function Footer() {
                   )}
                 </button>
               </div>
-              {(checking || submitting) && !subStatus && (
-                <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] mt-1.5">
-                  Checking...
-                </p>
-              )}
               {subStatus && (
                 <p
                   className={`text-[10px] sm:text-xs mt-1.5 ${
@@ -246,7 +219,7 @@ export default function Footer() {
               height={48}
               className="object-contain"
               onError={(e) => {
-                e.currentTarget.src = logoPngSrc
+                e.currentTarget.src = logoPngSrc;
               }}
               style={{
                 display: 'block',
@@ -257,14 +230,14 @@ export default function Footer() {
               }}
             />
             <p className="text-xs sm:text-sm text-[var(--foreground-muted)] leading-relaxed">
-              Wear your excitement with pride. Premium custom apparel and anime merchandise for those
-              who live boldly.
+              Wear your excitement with pride. Premium custom apparel and anime merchandise for
+              Blantyre, Lilongwe, and beyond.
             </p>
             <div className="flex flex-wrap gap-1.5 sm:gap-2 pt-1 sm:pt-2">
               {socialLinks.map((social) => {
-                const url = links[social.key as keyof SocialLinks]
-                if (!url) return null
-                const Icon = social.icon
+                const url = links[social.key as keyof SocialLinks];
+                if (!url) return null;
+                const Icon = social.icon;
                 return (
                   <a
                     key={social.key}
@@ -276,7 +249,7 @@ export default function Footer() {
                   >
                     <Icon size={14} className="sm:w-4 sm:h-4" />
                   </a>
-                )
+                );
               })}
               <a
                 href={`mailto:${companyEmail}`}
@@ -324,7 +297,7 @@ export default function Footer() {
                   href="/returns"
                   className="text-xs sm:text-sm text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
                 >
-                  Returns & Exchanges
+                  Returns &amp; Exchanges
                 </Link>
               </li>
               <li>
@@ -378,7 +351,7 @@ export default function Footer() {
             </ul>
             <div className="flex flex-wrap gap-1.5 sm:gap-2 pt-1 sm:pt-2">
               {paymentIcons.map((payment, idx) => {
-                const Icon = payment.icon
+                const Icon = payment.icon;
                 return (
                   <div
                     key={idx}
@@ -389,7 +362,7 @@ export default function Footer() {
                       {payment.name}
                     </span>
                   </div>
-                )
+                );
               })}
             </div>
           </div>
@@ -416,5 +389,5 @@ export default function Footer() {
         </div>
       </div>
     </footer>
-  )
+  );
 }
