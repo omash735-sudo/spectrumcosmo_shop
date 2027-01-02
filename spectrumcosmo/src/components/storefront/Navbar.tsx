@@ -1,4 +1,4 @@
-'use client';
+ 'use client';
 
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,31 +13,29 @@ import {
   HelpCircle,
   Star,
   Home,
-  Clock,
   Info,
-  Heart,
   Package,
   LogOut,
   ChevronDown,
   Tag,
   Truck,
   Shield,
-  ArrowRight,
-  CalendarDays,
   Gift,
   Zap,
-  ArrowUp,
+  Clock,
+  Heart,
+  ArrowRight,
+  CalendarDays,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { useTheme } from 'next-themes';
 
 import CurrencySelector from '@/components/storefront/CurrencySelector';
 import { useCart } from '@/components/storefront/CartProvider';
 import CartDrawer from '@/components/storefront/CartDrawer';
 import UserMenu from '@/components/storefront/UserMenu';
 import NotificationBell from '@/components/ui/NotificationBell';
-import { useTheme } from 'next-themes';
 import { useUser } from '@/components/storefront/UserProvider';
-import ChatWidget from '@/components/chat/ChatWidget';
 
 const categories = [
   { name: 'T-Shirts', href: '/products?category=T-Shirts' },
@@ -49,15 +47,11 @@ const categories = [
 const desktopLinks = [
   { href: '/', label: 'Home' },
   { href: '/products', label: 'Products', hasDropdown: true },
+  { href: '/account/tracking', label: 'Track Order' },
   { href: '/events', label: 'Events' },
   { href: '/reviews', label: 'Reviews' },
   { href: '/about', label: 'About' },
   { href: '/contact', label: 'Contact' },
-];
-
-const HIDE_CHAT_PATHS = [
-  '/checkout', '/login', '/register', '/admin', '/dashboard',
-  '/account/payments', '/account/settings', '/account/profile',
 ];
 
 interface BannerItem {
@@ -85,76 +79,67 @@ const iconMap: Record<string, any> = {
   ShoppingCart,
 };
 
-const getIconComponent = (iconName: string) => {
-  return iconMap[iconName] || Tag;
-};
+const getIconComponent = (iconName: string) => iconMap[iconName] || Tag;
 
 export default function Navbar() {
-  const { user: contextUser } = useUser();
+  const { user } = useUser();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [bannerData, setBannerData] = useState<BannerData | null>(null);
-  const [bannerLoading, setBannerLoading] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [showScrollTop, setShowScrollTop] = useState(false);
-  const dropdownTimeout = useRef<NodeJS.Timeout | null>(null);
+  const [mounted, setMounted] = useState(false);
+
+  const dropdownTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { totalItems } = useCart();
   const { theme, systemTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
   const pathname = usePathname();
-
-  const user = contextUser;
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    const fetchBanner = async () => {
-      try {
-        const res = await fetch('/api/banner');
-        if (res.ok) {
-          const data = await res.json();
-          setBannerData(data);
-        }
-      } catch (err) {
-        console.error('Failed to fetch banner:', err);
-      } finally {
-        setBannerLoading(false);
-      }
+    let active = true;
+    fetch('/api/banner')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) setBannerData(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
-    fetchBanner();
   }, []);
 
   useEffect(() => {
-    if (user) {
-      const fetchUnreadCount = async () => {
-        try {
-          const res = await fetch('/api/notifications/unread-count');
-          if (res.ok) {
-            const data = await res.json();
-            setUnreadCount(data.count || 0);
-          }
-        } catch (err) {
-          console.error('Failed to fetch unread count:', err);
-        }
-      };
-      fetchUnreadCount();
-    } else {
+    if (!user) {
       setUnreadCount(0);
+      return;
     }
+    let active = true;
+    fetch('/api/notifications/unread-count')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active) setUnreadCount(data?.count || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [user]);
 
   useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 10);
-      setShowScrollTop(window.scrollY > 500);
-    };
-    window.addEventListener('scroll', handleScroll);
+    const handleScroll = () => setScrolled(window.scrollY > 10);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setOpenDropdown(null);
+  }, [pathname]);
 
   const handleMouseEnter = (label: string) => {
     if (dropdownTimeout.current) clearTimeout(dropdownTimeout.current);
@@ -162,203 +147,86 @@ export default function Navbar() {
   };
 
   const handleMouseLeave = () => {
-    dropdownTimeout.current = setTimeout(() => {
-      setOpenDropdown(null);
-    }, 200);
+    dropdownTimeout.current = setTimeout(() => setOpenDropdown(null), 180);
   };
-
-  const showChat = !HIDE_CHAT_PATHS.some(path => pathname?.startsWith(path));
 
   const currentTheme = mounted ? (theme === 'system' ? systemTheme : theme) : 'light';
   const isDark = currentTheme === 'dark';
 
   const logoSvgSrc = isDark
-    ? "https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426887/spectrumcosmo_mark_white_lnavri.svg"
-    : "https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_black_fahcqs.svg";
+    ? 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426887/spectrumcosmo_mark_white_lnavri.svg'
+    : 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_black_fahcqs.svg';
 
   const logoPngSrc = isDark
-    ? "https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_white_1024px_mppdiq.png"
-    : "https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426890/spectrumcosmo_mark_black_1024px_cwui04.png";
+    ? 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426888/spectrumcosmo_mark_white_1024px_mppdiq.png'
+    : 'https://res.cloudinary.com/dfsvnaslv/image/upload/v1787426890/spectrumcosmo_mark_black_1024px_cwui04.png';
+
+  const isLoggedIn = !!user;
+  const displayName = user?.name || user?.email?.split('@')[0] || 'Guest';
+  const profileImage = user?.profileImage;
+
+  const showBanner =
+    bannerData?.is_active !== false && Array.isArray(bannerData?.items) && bannerData.items.length > 0;
+  const bgColor = bannerData?.background_color || 'var(--primary)';
+  const textColor = bannerData?.text_color || '#FFFFFF';
 
   const openCart = () => {
     setCartOpen(true);
     setMobileMenuOpen(false);
   };
 
-  const closeMobileMenu = () => setMobileMenuOpen(false);
-
-  const isLoggedIn = !!user;
-  const displayName = user?.name || user?.email?.split('@')[0] || 'User';
-  const profileImage = user?.profileImage;
-
-  const showBanner = bannerData?.is_active !== false &&
-    bannerData?.items &&
-    bannerData.items.length > 0;
-  const bgColor = bannerData?.background_color || 'var(--primary)';
-  const textColor = bannerData?.text_color || '#FFFFFF';
-
   const handleLogout = async () => {
     try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include'
-      });
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
     } catch (error) {
       console.error('Logout error:', error);
     }
-
-    localStorage.clear();
+    // Preserve guest cart and checkout draft keys
     sessionStorage.clear();
-    window.location.replace('/?t=' + Date.now());
-  };
-
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.location.replace('/');
   };
 
   return (
     <>
       <style>{`
-        @keyframes float { 
-          0% { transform: translateY(0px); } 
-          50% { transform: translateY(-6px); } 
-          100% { transform: translateY(0px); } 
-        }
-        @keyframes pulse-ring { 
-          0% { box-shadow: 0 0 0 0 rgba(37, 211, 102, 0.5); } 
-          80% { box-shadow: 0 0 0 10px rgba(37, 211, 102, 0); } 
-          100% { box-shadow: 0 0 0 0 rgba(37, 211, 102, 0); } 
-        }
-        @keyframes slide-down {
-          from {
-            opacity: 0;
-            transform: translateY(-10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        @keyframes marquee {
+        @keyframes banner-marquee {
           0% { transform: translateX(0); }
           100% { transform: translateX(-50%); }
         }
-        @keyframes slide-in {
-          from {
-            transform: translateX(-100%);
-          }
-          to {
-            transform: translateX(0);
-          }
-        }
-        @keyframes float-bot {
-          0%, 100% { transform: translateY(0px); }
-          50% { transform: translateY(-4px); }
-        }
-        .whatsapp-float { animation: float 2s ease-in-out infinite; }
-        .whatsapp-pulse { animation: pulse-ring 1.5s infinite; }
-        .dropdown-content {
-          animation: slide-down 0.2s ease-out;
-        }
         .banner-marquee {
-          animation: marquee 20s linear infinite;
-        }
-        .animate-slide-in {
-          animation: slide-in 0.3s ease-out;
-        }
-        .chat-bubble-float {
-          animation: float-bot 2.5s ease-in-out infinite;
-        }
-        .logo-container {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .logo-container img {
-          display: block;
-          width: auto;
-          height: 100%;
-          max-height: 100%;
-          object-fit: contain;
-        }
-        .mobile-header {
-          position: relative;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          min-height: 56px;
-        }
-        .mobile-logo-center {
-          position: absolute;
-          left: 50%;
-          top: 50%;
-          transform: translate(-50%, -50%);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          pointer-events: none;
-        }
-        .mobile-logo-center a {
-          pointer-events: auto;
-        }
-        .mobile-left {
-          display: flex;
-          align-items: center;
-          gap: 0.25rem;
-          flex-shrink: 0;
-          z-index: 1;
-        }
-        .mobile-right {
-          display: flex;
-          align-items: center;
-          gap: 0.25rem;
-          flex-shrink: 0;
-          z-index: 1;
+          animation: banner-marquee 22s linear infinite;
         }
       `}</style>
 
-      <header className={clsx(
-        'sticky top-0 z-50 transition-all duration-300',
-        scrolled
-          ? 'bg-[var(--background-card)] shadow-lg'
-          : 'bg-[var(--background-card)] border-b border-[var(--border)]'
-      )}>
-
-        {showBanner && !bannerLoading && (
+      <header
+        className={clsx(
+          'sticky top-0 z-50 transition-shadow duration-200',
+          scrolled
+            ? 'bg-[var(--background-card)] shadow-md'
+            : 'bg-[var(--background-card)] border-b border-[var(--border)]'
+        )}
+      >
+        {showBanner && (
           <div
-            className="hidden md:block text-center py-2 text-sm overflow-hidden"
-            style={{
-              backgroundColor: bgColor,
-              color: textColor
-            }}
+            className="py-1.5 text-xs md:text-sm overflow-hidden"
+            style={{ backgroundColor: bgColor, color: textColor }}
           >
-            <div className="flex items-center justify-center gap-6 whitespace-nowrap">
-              {bannerData.items.map((item, index) => {
+            <div className="hidden md:flex items-center justify-center gap-6 whitespace-nowrap">
+              {bannerData!.items.map((item, idx) => {
                 const Icon = getIconComponent(item.icon);
                 return (
-                  <span key={index} className="flex items-center gap-1">
+                  <span key={idx} className="flex items-center gap-1">
                     <Icon size={14} />
                     {item.text}
                   </span>
                 );
               })}
             </div>
-          </div>
-        )}
-
-        {showBanner && !bannerLoading && (
-          <div
-            className="md:hidden py-1.5 text-xs overflow-hidden"
-            style={{
-              backgroundColor: bgColor,
-              color: textColor
-            }}
-          >
-            <div className="flex whitespace-nowrap banner-marquee">
-              {[...bannerData.items, ...bannerData.items].map((item, index) => {
+            <div className="flex md:hidden whitespace-nowrap banner-marquee">
+              {[...bannerData!.items, ...bannerData!.items].map((item, idx) => {
                 const Icon = getIconComponent(item.icon);
                 return (
-                  <span key={index} className="flex items-center gap-1 mx-4">
+                  <span key={idx} className="flex items-center gap-1 mx-4">
                     <Icon size={12} />
                     {item.text}
                   </span>
@@ -368,257 +236,258 @@ export default function Navbar() {
           </div>
         )}
 
-        {/* DESKTOP NAVBAR */}
-        <div className="hidden lg:block">
-          <div className="max-w-7xl mx-auto px-6 py-3">
-            <div className="flex items-center justify-between">
-              <Link href="/" className="flex items-center gap-2.5 flex-shrink-0 group" style={{ height: '44px' }}>
-                <img 
-                  src={logoSvgSrc}
-                  alt="SpectrumCosmo"
-                  className="h-10 w-auto transition-transform duration-300 group-hover:scale-105"
-                  onError={(e) => {
-                    e.currentTarget.src = logoPngSrc;
-                  }}
-                  style={{ 
-                    display: 'block',
-                    width: 'auto',
-                    height: '100%',
-                    maxHeight: '44px',
-                    objectFit: 'contain'
-                  }}
-                />
-                <span className="text-xl font-bold bg-gradient-to-r from-[var(--foreground)] to-[var(--foreground-muted)] bg-clip-text text-transparent">
-                  Spectrum<span className="text-[var(--primary)]">Cosmo</span>
-                </span>
-              </Link>
+        {/* DESKTOP */}
+        <div className="hidden lg:block max-w-7xl mx-auto px-6 py-3">
+          <div className="flex items-center justify-between">
+            <Link href="/" className="flex items-center gap-2.5 h-11 flex-shrink-0">
+              <img
+                src={logoSvgSrc}
+                alt="SpectrumCosmo"
+                className="h-10 w-auto object-contain"
+                onError={(e) => {
+                  e.currentTarget.src = logoPngSrc;
+                }}
+              />
+              <span className="text-xl font-bold text-[var(--foreground)]">
+                Spectrum<span className="text-[var(--primary)]">Cosmo</span>
+              </span>
+            </Link>
 
-              <nav className="flex items-center gap-1">
-                {desktopLinks.map(link => {
-                  const isActive = pathname === link.href || (link.href !== '/' && pathname?.startsWith(link.href));
+            <nav className="flex items-center gap-1">
+              {desktopLinks.map((link) => {
+                const isActive =
+                  pathname === link.href ||
+                  (link.href !== '/' && pathname?.startsWith(link.href));
 
-                  return (
-                    <div
-                      key={link.href}
-                      className="relative"
-                      onMouseEnter={() => link.hasDropdown && handleMouseEnter(link.label)}
-                      onMouseLeave={handleMouseLeave}
-                    >
-                      <Link
-                        href={link.href}
-                        className={clsx(
-                          'px-4 py-2 text-sm font-medium rounded-full transition-all duration-200 flex items-center gap-1',
-                          isActive
-                            ? 'bg-[var(--primary)] text-white shadow-sm'
-                            : 'text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)] hover:text-[var(--primary)]'
-                        )}
-                      >
-                        {link.label}
-                        {link.hasDropdown && <ChevronDown size={14} className={clsx('transition-transform', openDropdown === link.label && 'rotate-180')} />}
-                      </Link>
-
-                      {link.hasDropdown && openDropdown === link.label && (
-                        <div className="absolute top-full left-0 mt-2 w-64 bg-[var(--background-card)] rounded-xl shadow-lg border border-[var(--border)] py-2 z-50 dropdown-content">
-                          <div className="px-4 py-2 border-b border-[var(--border)]">
-                            <p className="text-xs font-semibold text-[var(--foreground-muted)] uppercase tracking-wider">Shop by Category</p>
-                          </div>
-                          {categories.map((cat) => (
-                            <Link
-                              key={cat.name}
-                              href={cat.href}
-                              className="flex items-center px-4 py-2.5 text-sm text-[var(--foreground-muted)] hover:bg-[var(--primary)]/10 hover:text-[var(--primary)] transition group"
-                              onClick={() => setOpenDropdown(null)}
-                            >
-                              {cat.name}
-                            </Link>
-                          ))}
-                          <div className="border-t border-[var(--border)] mt-2 pt-2">
-                            <Link href="/products" className="flex items-center justify-between px-4 py-2.5 text-sm text-[var(--primary)] hover:bg-[var(--primary)]/10 transition group">
-                              View All Products
-                              <ArrowRight size={14} className="group-hover:translate-x-0.5 transition" />
-                            </Link>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </nav>
-
-              <div className="flex items-center gap-2">
-                <CurrencySelector />
-                {isLoggedIn && unreadCount > 0 && <NotificationBell />}
-
-                <button
-                  onClick={openCart}
-                  className="relative p-2 rounded-full hover:bg-[var(--background-secondary)] transition-colors flex items-center justify-center min-h-[44px] min-w-[44px]"
-                  aria-label="Cart"
-                  data-onboarding="cart"
-                >
-                  <ShoppingCart size={20} className="text-[var(--foreground-muted)]" />
-                  {totalItems > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-[var(--primary)] text-white text-[10px] font-bold min-w-[18px] h-4 px-1 rounded-full flex items-center justify-center shadow-sm">
-                      {totalItems > 99 ? '99+' : totalItems}
-                    </span>
-                  )}
-                </button>
-
-                <UserMenu />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* TABLET NAVBAR */}
-        <div className="hidden md:block lg:hidden">
-          <div className="max-w-7xl mx-auto px-4 py-3">
-            <div className="flex items-center justify-between gap-2">
-              <Link href="/" className="flex items-center gap-2 flex-shrink-0 group" style={{ height: '40px' }}>
-                <img 
-                  src={logoSvgSrc}
-                  alt="SpectrumCosmo"
-                  className="h-9 w-auto transition-transform duration-300 group-hover:scale-105"
-                  onError={(e) => {
-                    e.currentTarget.src = logoPngSrc;
-                  }}
-                  style={{ 
-                    display: 'block',
-                    width: 'auto',
-                    height: '100%',
-                    maxHeight: '40px',
-                    objectFit: 'contain'
-                  }}
-                />
-                <span className="text-lg font-bold bg-gradient-to-r from-[var(--foreground)] to-[var(--foreground-muted)] bg-clip-text text-transparent">
-                  Spectrum<span className="text-[var(--primary)]">Cosmo</span>
-                </span>
-              </Link>
-              <nav className="flex items-center gap-0.5 flex-1 justify-center px-2 overflow-x-auto">
-                {desktopLinks.slice(0, 4).map(link => {
-                  const isActive = pathname === link.href || (link.href !== '/' && pathname?.startsWith(link.href));
-                  return (
+                return (
+                  <div
+                    key={link.href}
+                    className="relative"
+                    onMouseEnter={() => link.hasDropdown && handleMouseEnter(link.label)}
+                    onMouseLeave={handleMouseLeave}
+                  >
                     <Link
-                      key={link.href}
                       href={link.href}
                       className={clsx(
-                        'px-3 py-1.5 text-xs font-medium rounded-full transition-all duration-200 whitespace-nowrap',
+                        'px-4 py-2 text-sm font-medium rounded-full transition-colors flex items-center gap-1',
                         isActive
-                          ? 'bg-[var(--primary)] text-white shadow-sm'
+                          ? 'bg-[var(--primary)] text-white'
                           : 'text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)] hover:text-[var(--primary)]'
                       )}
                     >
                       {link.label}
+                      {link.hasDropdown && (
+                        <ChevronDown
+                          size={14}
+                          className={clsx(
+                            'transition-transform',
+                            openDropdown === link.label && 'rotate-180'
+                          )}
+                        />
+                      )}
                     </Link>
-                  );
-                })}
-              </nav>
-              <div className="flex items-center gap-1 flex-shrink-0">
-                {isLoggedIn && unreadCount > 0 && <NotificationBell />}
-                <button
-                  onClick={openCart}
-                  className="relative p-1.5 rounded-full hover:bg-[var(--background-secondary)] transition-colors flex items-center justify-center min-h-[44px] min-w-[44px]"
-                  aria-label="Cart"
-                  data-onboarding="cart"
-                >
-                  <ShoppingCart size={18} className="text-[var(--foreground-muted)]" />
-                  {totalItems > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-[var(--primary)] text-white text-[9px] font-bold min-w-[16px] h-3.5 px-1 rounded-full flex items-center justify-center shadow-sm">
-                      {totalItems > 99 ? '99+' : totalItems}
-                    </span>
-                  )}
-                </button>
-                <UserMenu />
-              </div>
-            </div>
-          </div>
-        </div>
 
-        {/* MOBILE NAVBAR - PERFECTLY CENTERED LOGO */}
-        <div className="md:hidden">
-          <div className="px-3 py-2.5 mobile-header">
-            <div className="mobile-left">
-              <button
-                onClick={() => setMobileMenuOpen(true)}
-                className="p-2 rounded-full hover:bg-[var(--background-secondary)] transition-colors flex items-center justify-center min-h-[44px] min-w-[44px]"
-                aria-label="Menu"
-              >
-                <Menu size={22} className="text-[var(--foreground-muted)]" />
-              </button>
-            </div>
+                    {link.hasDropdown && openDropdown === link.label && (
+                      <div className="absolute top-full left-0 mt-2 w-64 bg-[var(--background-card)] rounded-xl shadow-lg border border-[var(--border)] py-2 z-50">
+                        <div className="px-4 py-2 border-b border-[var(--border)]">
+                          <p className="text-xs font-semibold text-[var(--foreground-muted)] uppercase">
+                            Shop by Category
+                          </p>
+                        </div>
+                        {categories.map((cat) => (
+                          <Link
+                            key={cat.name}
+                            href={cat.href}
+                            className="block px-4 py-2.5 text-sm text-[var(--foreground-muted)] hover:bg-[var(--primary)]/10 hover:text-[var(--primary)]"
+                            onClick={() => setOpenDropdown(null)}
+                          >
+                            {cat.name}
+                          </Link>
+                        ))}
+                        <div className="border-t border-[var(--border)] mt-2 pt-2">
+                          <Link
+                            href="/products"
+                            className="flex items-center justify-between px-4 py-2.5 text-sm text-[var(--primary)] hover:bg-[var(--primary)]/10"
+                            onClick={() => setOpenDropdown(null)}
+                          >
+                            View All Products
+                            <ArrowRight size={14} />
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </nav>
 
-            <div className="mobile-logo-center">
-              <Link href="/" className="flex items-center justify-center" style={{ height: '36px' }}>
-                <img 
-                  src={logoSvgSrc}
-                  alt="SpectrumCosmo"
-                  className="h-8 w-auto"
-                  onError={(e) => {
-                    e.currentTarget.src = logoPngSrc;
-                  }}
-                  style={{ 
-                    display: 'block',
-                    width: 'auto',
-                    height: '32px',
-                    maxHeight: '36px',
-                    objectFit: 'contain'
-                  }}
-                />
-              </Link>
-            </div>
-
-            <div className="mobile-right">
+            <div className="flex items-center gap-2">
+              <CurrencySelector />
               {isLoggedIn && unreadCount > 0 && <NotificationBell />}
-              <UserMenu />
+
               <button
+                type="button"
                 onClick={openCart}
                 className="relative p-2 rounded-full hover:bg-[var(--background-secondary)] transition-colors flex items-center justify-center min-h-[44px] min-w-[44px]"
                 aria-label="Cart"
                 data-onboarding="cart"
               >
-                <ShoppingCart size={19} className="text-[var(--foreground-muted)]" />
+                <ShoppingCart size={20} className="text-[var(--foreground-muted)]" />
                 {totalItems > 0 && (
-                  <span className="absolute -top-1 -right-1 bg-[var(--primary)] text-white text-[9px] font-bold min-w-[15px] h-3.5 px-1 rounded-full flex items-center justify-center">
+                  <span className="absolute -top-0.5 -right-0.5 bg-[var(--primary)] text-white text-[10px] font-bold min-w-[18px] h-4 px-1 rounded-full flex items-center justify-center">
                     {totalItems > 99 ? '99+' : totalItems}
                   </span>
                 )}
               </button>
+
+              <UserMenu />
             </div>
+          </div>
+        </div>
+
+        {/* TABLET */}
+        <div className="hidden md:block lg:hidden max-w-7xl mx-auto px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <Link href="/" className="flex items-center gap-2 h-10 flex-shrink-0">
+              <img
+                src={logoSvgSrc}
+                alt="SpectrumCosmo"
+                className="h-9 w-auto object-contain"
+                onError={(e) => {
+                  e.currentTarget.src = logoPngSrc;
+                }}
+              />
+              <span className="text-lg font-bold text-[var(--foreground)]">
+                Spectrum<span className="text-[var(--primary)]">Cosmo</span>
+              </span>
+            </Link>
+
+            <nav className="flex items-center gap-1">
+              {desktopLinks.slice(0, 4).map((link) => {
+                const isActive = pathname === link.href || pathname?.startsWith(link.href);
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={clsx(
+                      'px-3 py-1.5 text-xs font-medium rounded-full whitespace-nowrap',
+                      isActive
+                        ? 'bg-[var(--primary)] text-white'
+                        : 'text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)]'
+                    )}
+                  >
+                    {link.label}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <div className="flex items-center gap-1 flex-shrink-0">
+              {isLoggedIn && unreadCount > 0 && <NotificationBell />}
+              <button
+                type="button"
+                onClick={openCart}
+                className="relative p-2 rounded-full hover:bg-[var(--background-secondary)] flex items-center justify-center min-h-[44px] min-w-[44px]"
+                aria-label="Cart"
+              >
+                <ShoppingCart size={18} className="text-[var(--foreground-muted)]" />
+                {totalItems > 0 && (
+                  <span className="absolute top-0.5 right-0.5 bg-[var(--primary)] text-white text-[9px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+                    {totalItems > 99 ? '99+' : totalItems}
+                  </span>
+                )}
+              </button>
+              <UserMenu />
+            </div>
+          </div>
+        </div>
+
+        {/* MOBILE */}
+        <div className="md:hidden flex items-center justify-between px-3 py-2 min-h-[56px] relative">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="p-2 rounded-full hover:bg-[var(--background-secondary)] min-h-[44px] min-w-[44px] flex items-center justify-center"
+            aria-label="Menu"
+          >
+            <Menu size={22} className="text-[var(--foreground-muted)]" />
+          </button>
+
+          <Link
+            href="/"
+            className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center h-9"
+          >
+            <img
+              src={logoSvgSrc}
+              alt="SpectrumCosmo"
+              className="h-8 w-auto object-contain"
+              onError={(e) => {
+                e.currentTarget.src = logoPngSrc;
+              }}
+            />
+          </Link>
+
+          <div className="flex items-center gap-1">
+            {isLoggedIn && unreadCount > 0 && <NotificationBell />}
+            <UserMenu />
+            <button
+              type="button"
+              onClick={openCart}
+              className="relative p-2 rounded-full hover:bg-[var(--background-secondary)] min-h-[44px] min-w-[44px] flex items-center justify-center"
+              aria-label="Cart"
+            >
+              <ShoppingCart size={19} className="text-[var(--foreground-muted)]" />
+              {totalItems > 0 && (
+                <span className="absolute top-0.5 right-0.5 bg-[var(--primary)] text-white text-[9px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+                  {totalItems > 99 ? '99+' : totalItems}
+                </span>
+              )}
+            </button>
           </div>
         </div>
       </header>
 
-      {/* MOBILE MENU DRAWER */}
-      {mobileMenuOpen && typeof window !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9999] bg-black/50 md:hidden" onClick={closeMobileMenu}>
-          <div className="absolute left-0 top-0 w-[85%] max-w-sm h-full bg-[var(--background-card)] shadow-2xl flex flex-col animate-slide-in" onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-between items-center p-5 border-b border-[var(--border)]">
-              <div className="flex items-center gap-2" style={{ height: '36px' }}>
-                <img 
+      {/* MOBILE DRAWER */}
+      {mobileMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/50 md:hidden"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <div
+              className="absolute left-0 top-0 w-[85%] max-w-sm h-full bg-[var(--background-card)] shadow-2xl flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-center p-4 border-b border-[var(--border)]">
+                <img
                   src={logoSvgSrc}
                   alt="SpectrumCosmo"
-                  className="h-8 w-auto"
+                  className="h-8 w-auto object-contain"
                   onError={(e) => {
                     e.currentTarget.src = logoPngSrc;
                   }}
-                  style={{ 
-                    display: 'block',
-                    width: 'auto',
-                    height: '32px',
-                    maxHeight: '36px',
-                    objectFit: 'contain'
-                  }}
                 />
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-2 rounded-full hover:bg-[var(--background-secondary)] min-h-[44px] min-w-[44px] flex items-center justify-center"
+                  aria-label="Close menu"
+                >
+                  <X size={20} />
+                </button>
               </div>
-              <button onClick={closeMobileMenu} className="p-2 rounded-full hover:bg-[var(--background-secondary)] transition flex items-center justify-center min-h-[44px] min-w-[44px]">
-                <X size={20} className="text-[var(--foreground-muted)]" />
-              </button>
-            </div>
 
-            <div className="p-5 bg-[var(--background-secondary)] border-b border-[var(--border)]">
-              <div className="flex items-center justify-between">
+              <div className="p-4 bg-[var(--background-secondary)] border-b border-[var(--border)] flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   {profileImage ? (
-                    <Image src={profileImage} alt={displayName} width={40} height={40} className="w-10 h-10 rounded-full object-cover" />
+                    <Image
+                      src={profileImage}
+                      alt={displayName}
+                      width={40}
+                      height={40}
+                      className="w-10 h-10 rounded-full object-cover"
+                    />
                   ) : (
                     <div className="w-10 h-10 bg-[var(--primary)]/10 rounded-full flex items-center justify-center">
                       <User size={18} className="text-[var(--primary)]" />
@@ -626,87 +495,65 @@ export default function Navbar() {
                   )}
                   <div>
                     <p className="font-semibold text-[var(--foreground)]">{displayName}</p>
-                    <p className="text-xs text-[var(--foreground-muted)]">{isLoggedIn ? 'Logged in' : 'Guest'}</p>
+                    <p className="text-xs text-[var(--foreground-muted)]">
+                      {isLoggedIn ? 'Logged in' : 'Guest'}
+                    </p>
                   </div>
                 </div>
-                {isLoggedIn ? (
-                  <Link
-                    href="/account/profile"
-                    onClick={closeMobileMenu}
-                    className="bg-[var(--primary)] text-white font-bold text-sm px-4 py-2 rounded-full hover:bg-[var(--primary-hover)] transition-colors shadow-sm flex items-center justify-center min-h-[44px]"
-                  >
-                    Profile
-                  </Link>
-                ) : (
-                  <Link href="/login" onClick={closeMobileMenu} className="text-xs bg-[var(--primary)] text-white font-semibold px-4 py-2 rounded-full hover:bg-[var(--primary-hover)] flex items-center justify-center min-h-[44px]">
-                    Sign In
-                  </Link>
-                )}
-              </div>
-            </div>
-
-            <div className="px-5 py-3 border-b border-[var(--border)]">
-              <CurrencySelector />
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-              <Link href="/" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <Home size={18} className="text-[var(--foreground-muted)]" /> Home
-              </Link>
-              <Link href="/products" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <Package size={18} className="text-[var(--foreground-muted)]" /> Products
-              </Link>
-              <Link href="/events" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <CalendarDays size={18} className="text-[var(--foreground-muted)]" /> Events
-              </Link>
-              <Link href="/reviews" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <Star size={18} className="text-[var(--foreground-muted)]" /> Reviews
-              </Link>
-              <Link href="/about" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <Info size={18} className="text-[var(--foreground-muted)]" /> About
-              </Link>
-              <Link href="/contact" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <HelpCircle size={18} className="text-[var(--foreground-muted)]" /> Contact
-              </Link>
-              <Link href="/faq" onClick={closeMobileMenu} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] transition text-[var(--foreground-muted)] min-h-[44px]">
-                <HelpCircle size={18} className="text-[var(--foreground-muted)]" /> FAQ
-              </Link>
-            </div>
-
-            <div className="p-5 border-t border-[var(--border)]">
-              {isLoggedIn ? (
-                <button
-                  onClick={handleLogout}
-                  className="flex items-center gap-2 px-3 py-2.5 w-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition min-h-[44px]"
+                <Link
+                  href={isLoggedIn ? '/account/profile' : '/auth/login'}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="bg-[var(--primary)] text-white text-xs font-semibold px-4 py-2 rounded-full"
                 >
-                  <LogOut size={18} /> Log out
-                </button>
-              ) : (
-                <div className="text-center text-xs text-[var(--foreground-muted)]">
-                  New customer? <Link href="/signup" onClick={closeMobileMenu} className="text-[var(--primary)] font-medium">Create account</Link>
+                  {isLoggedIn ? 'Profile' : 'Sign In'}
+                </Link>
+              </div>
+
+              <div className="px-4 py-3 border-b border-[var(--border)]">
+                <CurrencySelector />
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+                <Link href="/" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <Home size={18} /> Home
+                </Link>
+                <Link href="/products" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <Package size={18} /> Products
+                </Link>
+                <Link href="/account/tracking" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <Truck size={18} /> Track Order
+                </Link>
+                <Link href="/events" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <CalendarDays size={18} /> Events
+                </Link>
+                <Link href="/reviews" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <Star size={18} /> Reviews
+                </Link>
+                <Link href="/about" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <Info size={18} /> About
+                </Link>
+                <Link href="/contact" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
+                  <HelpCircle size={18} /> Contact
+                </Link>
+              </div>
+
+              {isLoggedIn && (
+                <div className="p-4 border-t border-[var(--border)]">
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="flex items-center gap-2 px-3 py-2.5 w-full text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl min-h-[44px]"
+                  >
+                    <LogOut size={18} /> Log out
+                  </button>
                 </div>
               )}
             </div>
-          </div>
-        </div>,
-        document.body
-      )}
+          </div>,
+          document.body
+        )}
 
       <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
-
-      {/* Chat widget — hidden on certain routes */}
-      {showChat && <ChatWidget />}
-
-      {/* Scroll to top — independent of chat visibility */}
-      {showScrollTop && (
-        <button
-          onClick={scrollToTop}
-          className="fixed bottom-24 right-6 z-[9999] w-14 h-14 rounded-full bg-[var(--primary)] text-white shadow-lg hover:bg-[var(--primary-hover)] hover:shadow-xl transition-all duration-300 flex items-center justify-center hover:scale-110"
-          aria-label="Back to top"
-        >
-          <ArrowUp size={24} />
-        </button>
-      )}
     </>
   );
 }
