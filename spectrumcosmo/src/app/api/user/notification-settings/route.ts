@@ -3,17 +3,25 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getVerifiedUser } from '@/lib/auth'
 import { getDb } from '@/lib/db'
 
+export const dynamic = 'force-dynamic'
+
 export async function POST(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req)
-  if (error) return error
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+  const userId = String(user.id)
 
-  const { orderUpdates, promotions } = await req.json()
+  const body = await req.json().catch(() => null)
+  const orderUpdates = Boolean(body?.orderUpdates)
+  const promotions = Boolean(body?.promotions)
+
   const db = getDb()
 
   await db`
-    UPDATE users 
+    UPDATE users
     SET notification_preferences = ${JSON.stringify({ orderUpdates, promotions })}::jsonb
-    WHERE id = ${user.id}
+    WHERE id = ${userId}::uuid
   `
 
   return NextResponse.json({ success: true })
