@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
 import type { CurrencyCode } from '@/lib/currency';
 import { COUNTRY_CURRENCY_MAP, DEFAULT_CURRENCY, CURRENCY_INFO } from '@/lib/currency';
 import { useSettings } from './SettingsProvider';
@@ -30,78 +30,99 @@ const DEFAULT_RATES: Record<CurrencyCode, number> = {
 };
 
 export function CurrencyProvider({ children }: { children: React.ReactNode }) {
-  const { settings, update } = useSettings();
+  const { update } = useSettings();
   const [currency, setCurrencyState] = useState<CurrencyCode>(DEFAULT_CURRENCY);
   const [detectedCountry, setDetectedCountry] = useState<string | null>(null);
   const [isAutoDetected, setIsAutoDetected] = useState(false);
   const [rates, setRates] = useState<Record<CurrencyCode, number>>(DEFAULT_RATES);
-  const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+
     const detectCountry = async () => {
       try {
         const savedCurrency = localStorage.getItem('preferred_currency') as CurrencyCode | null;
         if (savedCurrency && CURRENCY_INFO[savedCurrency]) {
-          setCurrencyState(savedCurrency);
-          setIsAutoDetected(false);
-        } else {
-          const res = await fetch('/api/geo');
-          const data = await res.json();
-          setDetectedCountry(data.country_code);
-          
-          const countryInfo = COUNTRY_CURRENCY_MAP[data.country_code];
-          if (countryInfo) {
-            setCurrencyState(countryInfo.currency);
-            setIsAutoDetected(true);
-            update({ currency: countryInfo.currency });
+          if (!cancelled) {
+            setCurrencyState(savedCurrency);
+            setIsAutoDetected(false);
           }
+          return;
         }
-        setIsInitialized(true);
+
+        const res = await fetch('/api/geo');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+
+        setDetectedCountry(data.country_code || null);
+        const countryInfo = COUNTRY_CURRENCY_MAP[data.country_code];
+        if (countryInfo) {
+          setCurrencyState(countryInfo.currency);
+          setIsAutoDetected(true);
+          update({ currency: countryInfo.currency });
+        }
       } catch (error) {
         console.error('Geo detection failed:', error);
-        setCurrencyState(DEFAULT_CURRENCY);
-        setIsInitialized(true);
       }
     };
 
-    if (!isInitialized) {
-      detectCountry();
-    }
-  }, [isInitialized, update]);
+    detectCountry();
+    return () => {
+      cancelled = true;
+    };
+  }, [update]);
 
   useEffect(() => {
+    let cancelled = false;
+
     fetch('/api/exchange-rates')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!data) return;
+        if (cancelled || !data || !Number(data.MWK)) return;
+        const mwkBase = Number(data.MWK);
         setRates({
           MWK: 1,
-          USD: 1 / data.MWK,
-          ZAR: data.ZAR / data.MWK,
-          EUR: data.EUR / data.MWK,
-          NGN: data.NGN / data.MWK,
-          GBP: data.GBP / data.MWK,
-          KES: data.KES / data.MWK,
-          TZS: data.TZS / data.MWK,
-          ZMW: data.ZMW / data.MWK,
-          ZWL: data.ZWL / data.MWK,
+          USD: (Number(data.USD) || 1) / mwkBase,
+          ZAR: (Number(data.ZAR) || 0) / mwkBase,
+          EUR: (Number(data.EUR) || 0) / mwkBase,
+          NGN: (Number(data.NGN) || 0) / mwkBase,
+          GBP: (Number(data.GBP) || 0) / mwkBase,
+          KES: (Number(data.KES) || 0) / mwkBase,
+          TZS: (Number(data.TZS) || 0) / mwkBase,
+          ZMW: (Number(data.ZMW) || 0) / mwkBase,
+          ZWL: (Number(data.ZWL) || 0) / mwkBase,
         });
       })
       .catch(() => null);
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const convert = (amountInMwk: number, targetCurrency?: CurrencyCode) => {
-    const target = targetCurrency || currency;
-    const rate = rates[target] ?? 1;
-    return amountInMwk * rate;
-  };
+  const convert = useCallback(
+    (amountInMwk: number, targetCurrency?: CurrencyCode) => {
+      const target = targetCurrency || currency;
+      const rate = rates[target] ?? 1;
+      return amountInMwk * rate;
+    },
+    [currency, rates]
+  );
 
-  const setCurrency = (newCurrency: CurrencyCode) => {
-    setCurrencyState(newCurrency);
-    setIsAutoDetected(false);
-    localStorage.setItem('preferred_currency', newCurrency);
-    update({ currency: newCurrency });
-  };
+  const setCurrency = useCallback(
+    (newCurrency: CurrencyCode) => {
+      setCurrencyState(newCurrency);
+      setIsAutoDetected(false);
+      try {
+        localStorage.setItem('preferred_currency', newCurrency);
+      } catch {
+        // Ignore quota errors
+      }
+      update({ currency: newCurrency });
+    },
+    [update]
+  );
 
   const value = useMemo(
     () => ({
@@ -112,22 +133,10 @@ export function CurrencyProvider({ children }: { children: React.ReactNode }) {
       detectedCountry,
       isAutoDetected,
     }),
-    [currency, rates, detectedCountry, isAutoDetected]
+    [currency, rates, convert, setCurrency, detectedCountry, isAutoDetected]
   );
 
-  if (!isInitialized) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-3 border-[var(--border)] border-t-[var(--primary)] rounded-full animate-spin"></div>
-      </div>
-    );
-  }
-
-  return (
-    <CurrencyContext.Provider value={value}>
-      {children}
-    </CurrencyContext.Provider>
-  );
+  return <CurrencyContext.Provider value={value}>{children}</CurrencyContext.Provider>;
 }
 
 export function useCurrency() {
