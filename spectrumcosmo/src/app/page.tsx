@@ -4,21 +4,14 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, CheckCircle2, MessageCircle, Search, Smartphone, Truck } from 'lucide-react';
-import ProductCard from '@/components/storefront/ProductCard';
+import ProductCard, { type ProductCardProduct } from '@/components/storefront/ProductCard';
+import CategoriesStrip, { type CategoryStripItem } from '@/components/storefront/CategoriesStrip';
 
-interface HomeProduct {
+interface HomeProduct extends ProductCardProduct {
   id: string;
   name: string;
   price: number;
-  compare_price?: number | null;
-  image_url?: string | null;
-  stock_quantity?: number;
   is_featured?: boolean;
-}
-
-interface CategoryItem {
-  id: string;
-  name: string;
 }
 
 export default function HomePage() {
@@ -26,7 +19,7 @@ export default function HomePage() {
   const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [categories, setCategories] = useState<CategoryStripItem[]>([]);
   const [featured, setFeatured] = useState<HomeProduct[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -42,14 +35,24 @@ export default function HomePage() {
 
         if (productsRes.ok) {
           const pData = await productsRes.json();
-          const list: HomeProduct[] = pData.products || pData || [];
+          const list: HomeProduct[] = Array.isArray(pData?.products)
+            ? pData.products
+            : Array.isArray(pData)
+            ? pData
+            : [];
           if (!cancelled) setFeatured(list.slice(0, 8));
         }
 
         if (categoriesRes.ok) {
           const cData = await categoriesRes.json();
-          const cats: CategoryItem[] = cData.categories || cData || [];
-          if (!cancelled) setCategories(cats);
+          const cats: CategoryStripItem[] = Array.isArray(cData?.categories)
+            ? cData.categories
+            : Array.isArray(cData)
+            ? cData
+            : [];
+          if (!cancelled) {
+            setCategories(cats.filter((c) => c && c.is_active !== false));
+          }
         }
       } catch (err) {
         console.error('Failed to load homepage data:', err);
@@ -58,7 +61,7 @@ export default function HomePage() {
       }
     };
 
-    loadHomeData();
+    void loadHomeData();
     return () => {
       cancelled = true;
     };
@@ -71,7 +74,7 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--background)]">
+    <div className="min-h-screen bg-[var(--background)] font-sans">
       {/* Compact Hero */}
       <section className="border-b border-[var(--border)] bg-[var(--background-card)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
@@ -87,7 +90,7 @@ export default function HomePage() {
             </p>
 
             <form onSubmit={handleSearchSubmit} className="flex gap-2 max-w-lg">
-              <div className="relative flex-1">
+              <div className="relative flex-1 min-w-0">
                 <Search
                   size={16}
                   className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--foreground-muted)]"
@@ -102,7 +105,7 @@ export default function HomePage() {
               </div>
               <button
                 type="submit"
-                className="min-h-[44px] px-4 sm:px-5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-sm font-semibold transition"
+                className="min-h-[44px] shrink-0 px-4 sm:px-5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-sm font-semibold transition"
               >
                 Search
               </button>
@@ -127,57 +130,37 @@ export default function HomePage() {
                 rel="noreferrer"
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
               >
-                <MessageCircle size={15} className="text-emerald-600" />
+                <MessageCircle size={15} className="text-neutral-950 dark:text-white" />
                 WhatsApp
               </a>
             </div>
           </div>
 
-          {/* Compact 3-pill strip instead of tall stacked cards */}
-          <div className="mt-5 pt-4 border-t border-[var(--border)] flex flex-wrap gap-x-6 gap-y-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
+          {/* Monotone theme-adaptive payment & delivery strip */}
+          <div className="mt-5 pt-4 border-t border-[var(--border)] flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
             <span className="inline-flex items-center gap-1.5">
-              <Smartphone size={14} className="text-[var(--primary)]" />
+              <Smartphone size={14} className="text-neutral-950 dark:text-white shrink-0" />
               PayChangu &amp; OneKhusa
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <Truck size={14} className="text-[var(--primary)]" />
+              <Truck size={14} className="text-neutral-950 dark:text-white shrink-0" />
               Blantyre, Lilongwe &amp; Nationwide
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 size={14} className="text-emerald-600" />
+              <CheckCircle2 size={14} className="text-neutral-950 dark:text-white shrink-0" />
               No account required to order
             </span>
           </div>
         </div>
       </section>
 
-      {/* Horizontal category strip */}
-      {categories.length > 0 && (
-        <section className="border-b border-[var(--border)] bg-[var(--background)]">
-          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3.5 flex items-center gap-2 overflow-x-auto">
-            <Link
-              href="/products"
-              className="shrink-0 rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs sm:text-sm font-medium text-white"
-            >
-              All Gear
-            </Link>
-            {categories.map((cat) => (
-              <Link
-                key={cat.id}
-                href={`/products?category=${encodeURIComponent(cat.id)}`}
-                className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--background-card)] px-4 py-1.5 text-xs sm:text-sm font-medium text-[var(--foreground)] hover:border-[var(--primary)] hover:text-[var(--primary)] transition"
-              >
-                {cat.name}
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+      {/* Shared visual category navigation */}
+      <CategoriesStrip categories={categories} />
 
       {/* Featured products shelf */}
       <section className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-5">
         <div className="flex items-end justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-xl sm:text-2xl font-bold text-[var(--foreground)]">Best Sellers</h2>
             <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">
               In stock and ready for dispatch.
@@ -185,7 +168,7 @@ export default function HomePage() {
           </div>
           <Link
             href="/products"
-            className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[var(--primary)] hover:underline"
+            className="inline-flex items-center gap-1 shrink-0 text-xs sm:text-sm font-semibold text-[var(--primary)] hover:underline"
           >
             View all <ArrowRight size={14} />
           </Link>
@@ -193,7 +176,7 @@ export default function HomePage() {
 
         {loading ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
-            {Array.from({ length: 4 }).map((_, idx) => (
+            {Array.from({ length: 5 }).map((_, idx) => (
               <div
                 key={idx}
                 className="h-64 rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] animate-pulse"
@@ -215,7 +198,7 @@ export default function HomePage() {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
             {featured.map((product) => (
-              <ProductCard key={product.id} product={product as any} />
+              <ProductCard key={product.id} product={product} />
             ))}
           </div>
         )}
@@ -225,15 +208,15 @@ export default function HomePage() {
       <section className="border-t border-[var(--border)] bg-[var(--background-card)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs sm:text-sm text-[var(--foreground-muted)]">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <CheckCircle2 size={16} className="text-neutral-950 dark:text-white shrink-0" />
             <span>30-second Express Checkout in MWK</span>
           </div>
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <CheckCircle2 size={16} className="text-neutral-950 dark:text-white shrink-0" />
             <span>Track any order with your SPC code</span>
           </div>
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <CheckCircle2 size={16} className="text-neutral-950 dark:text-white shrink-0" />
             <span>Direct WhatsApp help: 089 316 0202</span>
           </div>
         </div>
