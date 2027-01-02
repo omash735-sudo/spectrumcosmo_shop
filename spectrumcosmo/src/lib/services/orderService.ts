@@ -35,6 +35,8 @@ export type CreateOrderPayload = {
   promo_code_id?: number | null;
   promo_code?: string | null;
   referral_code?: string | null;
+  tx_ref?: string;
+  idempotency_key?: string;
 };
 
 export type QuoteRequestPayload = {
@@ -52,12 +54,18 @@ export type QuoteRequestPayload = {
 };
 
 export type CreateOrderResponse = {
+  success?: boolean;
   id?: string;
+  order_number?: string;
+  receipt_token?: string;
   tx_ref?: string;
   txRef?: string;
   total_amount?: number;
+  currency?: string;
   order?: {
     id: string;
+    order_number?: string;
+    receipt_token?: string;
     tx_ref?: string;
     total_amount?: number;
   };
@@ -86,7 +94,7 @@ export const orderService = {
     });
 
     if (!res.ok) {
-      const error = await res.json();
+      const error = await res.json().catch(() => ({}));
       throw new Error(error.error || 'Failed to create order');
     }
 
@@ -103,7 +111,7 @@ export const orderService = {
     });
 
     if (!res.ok) {
-      const error = await res.json();
+      const error = await res.json().catch(() => ({}));
       throw new Error(error.error || 'Failed to request quote');
     }
 
@@ -112,17 +120,13 @@ export const orderService = {
 
   fetchOrders: async (): Promise<Order[]> => {
     const res = await fetch('/api/account/orders');
-    if (!res.ok) {
-      throw new Error('Failed to fetch orders');
-    }
+    if (!res.ok) throw new Error('Failed to fetch orders');
     return res.json();
   },
 
   fetchOrderDetails: async (orderId: string): Promise<{ order: Order; history: any[] }> => {
     const res = await fetch(`/api/account/orders/${orderId}`);
-    if (!res.ok) {
-      throw new Error('Failed to fetch order details');
-    }
+    if (!res.ok) throw new Error('Failed to fetch order details');
     return res.json();
   },
 
@@ -131,7 +135,7 @@ export const orderService = {
       method: 'PATCH',
     });
     if (!res.ok) {
-      const error = await res.json();
+      const error = await res.json().catch(() => ({}));
       throw new Error(error.error || 'Failed to cancel order');
     }
   },
@@ -154,7 +158,7 @@ export const orderService = {
     });
 
     if (!res.ok) {
-      const error = await res.json();
+      const error = await res.json().catch(() => ({}));
       throw new Error(error.error || 'Failed to upload proof');
     }
   },
@@ -165,10 +169,7 @@ export const orderService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ location, deliveryMethodId }),
     });
-
-    if (!res.ok) {
-      throw new Error('Failed to check serviceability');
-    }
+    if (!res.ok) throw new Error('Failed to check serviceability');
     return res.json();
   },
 
@@ -178,9 +179,8 @@ export const orderService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code, cartTotal, productIds }),
     });
-
     if (!res.ok) {
-      const error = await res.json();
+      const error = await res.json().catch(() => ({}));
       throw new Error(error.error || 'Invalid promo code');
     }
     return res.json();
@@ -188,25 +188,19 @@ export const orderService = {
 
   fetchPaymentProviders: async (): Promise<{ automatic: any[]; manual: any[] }> => {
     const res = await fetch('/api/payment-providers');
-    if (!res.ok) {
-      throw new Error('Failed to fetch payment providers');
-    }
+    if (!res.ok) throw new Error('Failed to fetch payment providers');
     return res.json();
   },
 
   fetchDeliveryMethods: async (): Promise<any[]> => {
     const res = await fetch('/api/delivery-methods');
-    if (!res.ok) {
-      throw new Error('Failed to fetch delivery methods');
-    }
+    if (!res.ok) throw new Error('Failed to fetch delivery methods');
     return res.json();
   },
 
   fetchDeliveryAreas: async (): Promise<any[]> => {
     const res = await fetch('/api/delivery-areas');
-    if (!res.ok) {
-      throw new Error('Failed to fetch delivery areas');
-    }
+    if (!res.ok) throw new Error('Failed to fetch delivery areas');
     return res.json();
   },
 };
