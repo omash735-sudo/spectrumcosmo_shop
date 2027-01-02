@@ -1,4 +1,4 @@
-'use client';
+ 'use client';
 
 import { useState, useEffect, Suspense, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -22,6 +22,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Check,
+  MessageCircle,
 } from 'lucide-react';
 
 interface Product {
@@ -65,7 +66,7 @@ interface DbReview {
 function ProductDetailSkeleton() {
   return (
     <div className="min-h-screen bg-[var(--background)]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-10">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-10">
         <div className="h-5 w-36 rounded bg-[var(--background-secondary)] animate-pulse mb-4 sm:mb-6" />
 
         <div className="grid lg:grid-cols-2 gap-6 sm:gap-10 lg:gap-16">
@@ -106,15 +107,6 @@ function ProductDetailSkeleton() {
             <div className="flex flex-col sm:flex-row gap-3 pt-3">
               <div className="h-12 flex-1 rounded-xl bg-[var(--background-secondary)] animate-pulse" />
               <div className="h-12 w-full sm:w-32 rounded-xl bg-[var(--background-secondary)] border border-[var(--border)] animate-pulse" />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 p-4 rounded-xl bg-[var(--background-secondary)]">
-              {Array.from({ length: 4 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="h-4 w-full rounded bg-[var(--background-card)] animate-pulse"
-                />
-              ))}
             </div>
           </div>
         </div>
@@ -320,6 +312,11 @@ function ProductDetailContent() {
     product.image_url ||
     '/placeholder-image.jpg';
 
+  const whatsappText = encodeURIComponent(
+    `Hi Spectrum Cosmo, I'd like to ask about ${cartItemName} (Qty: ${quantity}).`
+  );
+  const whatsappHref = `https://wa.me/265893160202?text=${whatsappText}`;
+
   const totalReviews = reviews.length;
   const avgRating =
     totalReviews > 0 ? reviews.reduce((s, r) => s + r.rating, 0) / totalReviews : 0;
@@ -343,16 +340,16 @@ function ProductDetailContent() {
 
   const trustBadges = [
     { icon: Shield, text: 'Quality Guaranteed' },
-    { icon: Truck, text: 'Free Shipping Over 50,000 MWK' },
+    { icon: Truck, text: 'Blantyre & Lilongwe Delivery' },
     { icon: RotateCcw, text: '30-Day Returns' },
-    { icon: CheckCircle, text: 'Secure Checkout' },
+    { icon: CheckCircle, text: 'Guest Checkout in MWK' },
   ];
 
   return (
     <>
       <ProductViewTracker product={productForTracking} />
-      <div className="min-h-screen bg-[var(--background)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-10">
+      <div className="min-h-screen bg-[var(--background)] pb-24 md:pb-10">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-10">
           <div className="mb-4 sm:mb-6">
             <Link
               href="/products"
@@ -539,7 +536,7 @@ function ProductDetailContent() {
                 isInStock={isInStock}
               />
 
-              <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 mb-6 sm:mb-8">
+              <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 mb-6 sm:mb-8">
                 <AddToCartButton
                   productId={String(product.id)}
                   variantId={selectedVariant?.id ?? null}
@@ -553,7 +550,7 @@ function ProductDetailContent() {
                 <button
                   type="button"
                   onClick={handleToggleWishlist}
-                  className={`flex items-center justify-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 border rounded-xl font-medium transition min-h-[44px] ${
+                  className={`flex items-center justify-center gap-2 px-4 py-2.5 border rounded-xl font-medium transition min-h-[44px] ${
                     isWishlisted
                       ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
                       : 'border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] hover:text-[var(--primary)]'
@@ -563,6 +560,15 @@ function ProductDetailContent() {
                   <Heart size={18} className={isWishlisted ? 'fill-red-500 text-red-500' : ''} />
                   {isWishlisted ? 'Wishlisted' : 'Wishlist'}
                 </button>
+                <a
+                  href={whatsappHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 border border-emerald-600/40 text-emerald-700 dark:text-emerald-400 rounded-xl font-medium transition min-h-[44px] hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
+                >
+                  <MessageCircle size={18} />
+                  WhatsApp
+                </a>
               </div>
 
               <div className="grid grid-cols-2 gap-2 sm:gap-3 mb-5 sm:mb-6 p-3 sm:p-4 bg-[var(--background-secondary)] rounded-xl">
@@ -657,7 +663,7 @@ function ProductDetailContent() {
               <h2 className="text-xl sm:text-2xl font-bold text-[var(--foreground)] mb-4 sm:mb-6">
                 You May Also Like
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
                 {relatedProducts.map((rel) => (
                   <Link key={rel.id} href={`/product?id=${rel.id}`} className="group">
                     <div className="bg-[var(--background-card)] rounded-xl border border-[var(--border)] overflow-hidden hover:shadow-lg transition-all duration-300">
@@ -685,6 +691,38 @@ function ProductDetailContent() {
           )}
         </div>
       </div>
+
+      {/* Lightweight sticky mobile action bar (no blur/backdrop animations) */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--background-card)] border-t border-[var(--border)] px-3 py-2.5 flex items-center gap-2">
+        <div className="min-w-[78px]">
+          <p className="text-[10px] text-[var(--foreground-muted)] leading-none">Total</p>
+          <p className="text-sm font-bold text-[var(--primary)] leading-tight">
+            <CurrencyPrice amountUsd={activePrice * quantity} />
+          </p>
+        </div>
+        <div className="flex-1 min-w-0">
+          <AddToCartButton
+            productId={String(product.id)}
+            variantId={selectedVariant?.id ?? null}
+            productName={cartItemName}
+            imageUrl={currentImage}
+            priceUsd={activePrice}
+            disabled={!isInStock}
+            quantity={quantity}
+            className="w-full"
+          />
+        </div>
+        <a
+          href={whatsappHref}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Ask on WhatsApp"
+          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-emerald-600/40 text-emerald-700 dark:text-emerald-400 shrink-0"
+        >
+          <MessageCircle size={18} />
+        </a>
+      </div>
+
       <ContinueShopping />
     </>
   );
@@ -696,4 +734,4 @@ export default function ProductDetailPage() {
       <ProductDetailContent />
     </Suspense>
   );
-}
+}         
