@@ -4,11 +4,21 @@ import jwt from 'jsonwebtoken';
 import { OAuth2Client } from 'google-auth-library';
 import { setUserSessionCookie } from '@/lib/auth-cookie';
 
-const client = new OAuth2Client(
-  process.env.AUTH_GOOGLE_ID!,
-  process.env.AUTH_GOOGLE_SECRET!,
-  `${process.env.NEXTAUTH_URL}/api/auth/callback/google`
-);
+function resolveBaseUrl(req: NextRequest): string {
+  const configured =
+    process.env.NEXTAUTH_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    new URL(req.url).origin;
+  return configured.replace(/\/+$/, '');
+}
+
+function createOAuthClient(baseUrl: string): OAuth2Client {
+  return new OAuth2Client(
+    process.env.AUTH_GOOGLE_ID!,
+    process.env.AUTH_GOOGLE_SECRET!,
+    `${baseUrl}/api/auth/callback/google`
+  );
+}
 
 function allowedAudiences(): string[] {
   return [
@@ -31,7 +41,7 @@ interface GoogleProfile {
   name: string;
 }
 
-async function profileFromIdToken(idToken: string): Promise<GoogleProfile> {
+async function profileFromIdToken(client: OAuth2Client, idToken: string): Promise<GoogleProfile> {
   const ticket = await client.verifyIdToken({
     idToken,
     audience: allowedAudiences(),
@@ -109,15 +119,19 @@ async function findOrCreateUser(profile: GoogleProfile) {
 }
 
 function signSession(user: { id: string; name: string; email: string }): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('Missing JWT_SECRET');
+  }
   return jwt.sign(
     { id: user.id, email: user.email, name: user.name, role: 'customer' },
-    process.env.JWT_SECRET!,
+    secret,
     { expiresIn: '7d' }
   );
 }
 
 export async function GET(req: NextRequest) {
-  const base = process.env.NEXTAUTH_URL || new URL(req.url).origin;
+  const base = resolveBaseUrl(req);
   const fail = (reason: string) =>
     NextResponse.redirect(new URL(`/auth?error=${reason}`, base));
 
@@ -126,24 +140,28 @@ export async function GET(req: NextRequest) {
     const code = url.searchParams.get('code');
 
     if (url.searchParams.get('error')) {
+      console.error('Google OAuth provider error:', url.searchParams.get('error'));
       return fail('google_auth_failed');
     }
     if (!code) {
       return fail('no_code');
     }
 
+    const client = createOAuthClient(base);
     const { tokens } = await client.getToken(code);
     if (!tokens.id_token) {
+      console.error('Google OAuth token exchange missing id_token');
       return fail('callback_failed');
     }
 
-    const profile = await profileFromIdToken(tokens.id_token);
+    const profile = await profileFromIdToken(client, tokens.id_token);
     const user = await findOrCreateUser(profile);
 
     const response = NextResponse.redirect(new URL('/account?auth=google', base));
     setUserSessionCookie(response, signSession(user));
     return response;
   } catch (error) {
+    console.error('Google OAuth GET callback error:', error);
     if (error instanceof GoogleAuthError) {
       return fail(error.status === 403 ? 'google_auth_failed' : 'callback_failed');
     }
@@ -152,6 +170,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const base = resolveBaseUrl(req);
   try {
     const body = await req.json().catch(() => ({}));
     const idToken = typeof body?.idToken === 'string' ? body.idToken : '';
@@ -161,8 +180,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid sign-in request' }, { status: 400 });
     }
 
+    const client = createOAuthClient(base);
     const profile = idToken
-      ? await profileFromIdToken(idToken)
+      ? await profileFromIdToken(client, idToken)
       : await profileFromAccessToken(accessToken);
     const user = await findOrCreateUser(profile);
 
@@ -173,6 +193,7 @@ export async function POST(req: NextRequest) {
     setUserSessionCookie(response, signSession(user));
     return response;
   } catch (error) {
+    console.error('Google OAuth POST error:', error);
     if (error instanceof GoogleAuthError) {
       return NextResponse.json(
         {
