@@ -13,6 +13,7 @@ export async function POST(req: NextRequest) {
 
   const signatureValid = verifyHmacSignature(rawBody, signature, webhookSecret);
   if (!signatureValid) {
+    console.warn('[paychangu-webhook] Invalid signature header');
     return NextResponse.json({ error: 'Invalid PayChangu signature' }, { status: 401 });
   }
 
