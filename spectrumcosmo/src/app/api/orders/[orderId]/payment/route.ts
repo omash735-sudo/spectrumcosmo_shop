@@ -1,9 +1,17 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, queryOne, queryAsArray } from '@/lib/db';
+import { queryOne, queryAsArray } from '@/lib/db';
 import { getVerifiedUser } from '@/lib/auth';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function timingSafeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export async function GET(
   req: NextRequest,
@@ -16,7 +24,6 @@ export async function GET(
     }
 
     const token = (req.nextUrl.searchParams.get('token') || '').trim();
-    const sql = getDb();
 
     const order = await queryOne<{
       id: string;
@@ -90,7 +97,7 @@ export async function GET(
     }
 
     let isAuthorized = false;
-    if (token && order.receipt_token && token === order.receipt_token) {
+    if (token && order.receipt_token && timingSafeEquals(token, order.receipt_token)) {
       isAuthorized = true;
     }
     if (!isAuthorized) {
