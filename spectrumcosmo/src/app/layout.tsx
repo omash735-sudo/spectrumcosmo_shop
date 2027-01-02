@@ -9,6 +9,8 @@ import { CurrencyProvider } from '@/components/storefront/CurrencyProvider';
 import { CartProvider } from '@/components/storefront/CartProvider';
 import { UserProvider } from '@/components/storefront/UserProvider';
 import { WishlistProvider } from '@/components/storefront/WishlistProvider';
+import { ConsentProvider } from '@/components/consent/ConsentProvider';
+import ConsentBanner from '@/components/consent/ConsentBanner';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { NotificationProvider } from '@/components/ui/CustomNotification';
 import TrackVisits from '@/components/TrackVisits';
@@ -173,49 +175,52 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="antialiased font-sans tabular-nums">
         <ThemeProvider>
           <ErrorBoundary>
-            <UserProvider>
-              <SettingsProvider>
-                <CurrencyProvider>
-                  <CartProvider>
-                    <WishlistProvider>
-                      <NotificationProvider>
-                        <TrackVisits />
-                        <NativeStatusBar />
-                        <AppModeWrapper>
-                          <Suspense fallback={<div className="min-h-screen bg-[var(--background)]" />}>
-                            <LayoutWrapper>{children}</LayoutWrapper>
-                          </Suspense>
-                        </AppModeWrapper>
-                        <PWAInstallPrompt />
-                        <Toaster
-                          position="top-right"
-                          toastOptions={{
-                            duration: 3500,
-                            style: {
-                              background: '#363636',
-                              color: '#fff',
-                              borderRadius: '12px',
-                            },
-                            success: {
-                              duration: 2500,
-                              iconTheme: { primary: '#22C55E', secondary: '#fff' },
-                            },
-                            error: {
-                              duration: 4000,
-                              iconTheme: { primary: '#EF4444', secondary: '#fff' },
-                            },
-                            loading: {
-                              duration: 3000,
-                              iconTheme: { primary: '#F97316', secondary: '#fff' },
-                            },
-                          }}
-                        />
-                      </NotificationProvider>
-                    </WishlistProvider>
-                  </CartProvider>
-                </CurrencyProvider>
-              </SettingsProvider>
-            </UserProvider>
+            <ConsentProvider>
+              <UserProvider>
+                <SettingsProvider>
+                  <CurrencyProvider>
+                    <CartProvider>
+                      <WishlistProvider>
+                        <NotificationProvider>
+                          <TrackVisits />
+                          <NativeStatusBar />
+                          <AppModeWrapper>
+                            <Suspense fallback={<div className="min-h-screen bg-[var(--background)]" />}>
+                              <LayoutWrapper>{children}</LayoutWrapper>
+                            </Suspense>
+                          </AppModeWrapper>
+                          <PWAInstallPrompt />
+                          <ConsentBanner />
+                          <Toaster
+                            position="top-right"
+                            toastOptions={{
+                              duration: 3500,
+                              style: {
+                                background: '#363636',
+                                color: '#fff',
+                                borderRadius: '12px',
+                              },
+                              success: {
+                                duration: 2500,
+                                iconTheme: { primary: '#22C55E', secondary: '#fff' },
+                              },
+                              error: {
+                                duration: 4000,
+                                iconTheme: { primary: '#EF4444', secondary: '#fff' },
+                              },
+                              loading: {
+                                duration: 3000,
+                                iconTheme: { primary: '#F97316', secondary: '#fff' },
+                              },
+                            }}
+                          />
+                        </NotificationProvider>
+                      </WishlistProvider>
+                    </CartProvider>
+                  </CurrencyProvider>
+                </SettingsProvider>
+              </UserProvider>
+            </ConsentProvider>
           </ErrorBoundary>
         </ThemeProvider>
       </body>
