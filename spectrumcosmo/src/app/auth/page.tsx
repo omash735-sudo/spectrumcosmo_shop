@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
 import { AnimatePresence } from 'framer-motion';
@@ -13,13 +13,20 @@ import AuthMessages from './components/AuthMessages';
 
 type AuthStep = 'landing' | 'email' | 'login' | 'register';
 
+function getSafeRedirectPath(raw: string | null): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
+    return '/account';
+  }
+  return raw;
+}
+
 export default function AuthPage() {
   const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
   const router = useRouter();
   const searchParams = useSearchParams();
   const { theme, systemTheme } = useTheme();
+
   const [mounted, setMounted] = useState(false);
-  
   const [step, setStep] = useState<AuthStep>('landing');
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
@@ -27,9 +34,27 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [isDark, setIsDark] = useState(false);
 
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const verified = searchParams.get('verified');
   const registered = searchParams.get('registered');
+  const authSuccess = searchParams.get('auth');
   const errorParam = searchParams.get('error');
+  const nextPath = getSafeRedirectPath(searchParams.get('next') || searchParams.get('redirect'));
+
+  const scheduleClear = useCallback((ms = 5000) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      setError('');
+      setSuccess('');
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setMounted(true);
@@ -38,84 +63,101 @@ export default function AuthPage() {
   }, [theme, systemTheme]);
 
   useEffect(() => {
+    if (authSuccess === 'google') {
+      setSuccess('Signed in with Google. Redirecting...');
+      router.replace(nextPath);
+      router.refresh();
+      return;
+    }
+
     if (verified === 'true') {
+      setError('');
       setSuccess('Email verified successfully! You can now log in.');
-      setTimeout(() => setSuccess(''), 5000);
-    }
-    if (registered === 'true') {
+      setStep('email');
+      scheduleClear();
+    } else if (registered === 'true') {
+      setError('');
       setSuccess('Registration successful! Please check your email to verify your account.');
-      setTimeout(() => setSuccess(''), 5000);
-    }
-    if (errorParam === 'invalid_token') {
+      scheduleClear();
+    } else if (errorParam === 'invalid_token') {
+      setSuccess('');
       setError('Invalid or expired verification link.');
-      setTimeout(() => setError(''), 5000);
-    }
-    if (errorParam === 'expired_token') {
-      setError('Verification link expired. Request a new one below.');
-      setTimeout(() => setError(''), 5000);
-    }
-    if (['google_auth_failed', 'no_code', 'callback_failed'].includes(errorParam || '')) {
+      scheduleClear();
+    } else if (errorParam === 'expired_token') {
+      setSuccess('');
+      setError('Verification link expired. Enter your email to continue or resend.');
+      setStep('email');
+      scheduleClear(8000);
+    } else if (['google_auth_failed', 'no_code', 'callback_failed'].includes(errorParam || '')) {
+      setSuccess('');
       setError('Something went wrong signing in with Google. Please try again.');
-      setTimeout(() => setError(''), 5000);
+      scheduleClear();
     }
-  }, [verified, registered, errorParam]);
+  }, [authSuccess, verified, registered, errorParam, nextPath, router, scheduleClear]);
 
   const handleEmailSubmit = async (emailValue: string) => {
-    // Phone keyboards often add a space after an autocompleted address. With
-    // the space, check-email would not find an existing account and the
-    // customer would be sent to the Register form instead of Sign In.
-    const cleanedEmail = emailValue.trim();
+    const cleanedEmail = emailValue.trim().toLowerCase();
+    if (!cleanedEmail) {
+      setError('Please enter your email address.');
+      return;
+    }
+
     setLoading(true);
     setError('');
-    
+
     try {
-      const res = await fetch(`${API_BASE}/api/auth/check-email?email=${encodeURIComponent(cleanedEmail)}`);
-      const data = await res.json();
-      
+      const res = await fetch(
+        `${API_BASE}/api/auth/check-email?email=${encodeURIComponent(cleanedEmail)}`,
+        { cache: 'no-store' }
+      );
+
+      let data: { exists?: boolean; error?: string } = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
+
       if (!res.ok) {
-        setError(data.error || 'Something went wrong. Please try again.');
-        setLoading(false);
+        setError(data.error || 'Could not verify email right now. Please try again.');
         return;
       }
-      
+
       setEmail(cleanedEmail);
-      
-      if (data.exists) {
-        setStep('login');
-      } else {
-        setStep('register');
-      }
+      setStep(data.exists ? 'login' : 'register');
     } catch {
-      setError('Something went wrong. Please try again.');
+      setError('Network error while checking email. Please try again.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleBackToLanding = () => {
-    setStep('landing');
-  };
-
   const handleLoginSuccess = () => {
+    setError('');
     setSuccess('Welcome back! Redirecting...');
-    setTimeout(() => {
-      router.push('/account');
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      router.push(nextPath);
       router.refresh();
-    }, 1200);
+    }, 800);
   };
 
   const handleRegisterSuccess = (registeredEmail: string) => {
+    setError('');
     setSuccess('Registration successful. Please check your email to verify.');
-    setTimeout(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
       router.push(`/verify-email?email=${encodeURIComponent(registeredEmail)}`);
-    }, 1500);
+    }, 1000);
   };
 
   const handleError = (errorMsg: string) => {
+    setSuccess('');
     setError(errorMsg);
   };
 
   const handleClearMessages = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
     setError('');
     setSuccess('');
   };
@@ -137,7 +179,7 @@ export default function AuthPage() {
             email={email}
             onEmailChange={setEmail}
             onSubmit={handleEmailSubmit}
-            onBack={handleBackToLanding}
+            onBack={() => setStep('landing')}
             loading={loading}
             isDark={isDark}
           />
@@ -148,7 +190,7 @@ export default function AuthPage() {
             email={email}
             onSuccess={handleLoginSuccess}
             onError={handleError}
-            onBack={handleBackToLanding}
+            onBack={() => setStep('landing')}
             isDark={isDark}
           />
         );
@@ -158,7 +200,7 @@ export default function AuthPage() {
             email={email}
             onSuccess={handleRegisterSuccess}
             onError={handleError}
-            onBack={handleBackToLanding}
+            onBack={() => setStep('landing')}
             isDark={isDark}
           />
         );
@@ -166,16 +208,19 @@ export default function AuthPage() {
   };
 
   if (!mounted) {
-    return <div className="min-h-screen bg-black" />;
+    return <div className="min-h-dvh bg-[var(--background)]" />;
   }
 
   return (
     <AuthLayout isDark={isDark}>
       <div className="relative z-10 w-full max-w-sm">
-        <AuthMessages error={error} success={success} onClear={handleClearMessages} isDark={isDark} />
-        <AnimatePresence mode="wait">
-          {renderContent()}
-        </AnimatePresence>
+        <AuthMessages
+          error={error}
+          success={success}
+          onClear={handleClearMessages}
+          isDark={isDark}
+        />
+        <AnimatePresence mode="wait">{renderContent()}</AnimatePresence>
       </div>
     </AuthLayout>
   );
