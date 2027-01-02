@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { getDb, queryOne, queryAsArray } from '@/lib/db';
-import { getRedis } from '@/lib/redis';
 import { logSecurityEvent } from '@/lib/security-logger';
+import { clearRateLimit, incrementRateLimit } from '@/lib/rate-limit-db';
 
 const RESET_RATE_LIMIT = {
   maxAttempts: 8,
@@ -35,16 +35,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Redis rate limit against brute-force token probing over mobile/carrier NAT
-    const redis = getRedis();
-    const rateLimitKey = `reset-password:attempts:${ipAddress}`;
-    const attempts = await redis.incr(rateLimitKey);
-    if (attempts === 1) {
-      await redis.expire(rateLimitKey, RESET_RATE_LIMIT.windowSeconds);
-    }
+    const { attempts, retryAfterSeconds } = await incrementRateLimit(
+      'reset-password',
+      ipAddress,
+      RESET_RATE_LIMIT.windowSeconds
+    );
     if (attempts > RESET_RATE_LIMIT.maxAttempts) {
-      const ttl = await redis.ttl(rateLimitKey);
-      const minutesLeft = Math.max(1, Math.ceil(ttl / 60));
+      const minutesLeft = Math.max(1, Math.ceil(retryAfterSeconds / 60));
       return NextResponse.json(
         { error: `Too many reset attempts. Please try again in ${minutesLeft} minutes.` },
         { status: 429 }
@@ -53,7 +50,6 @@ export async function POST(req: NextRequest) {
 
     const sql = getDb();
 
-    // 1. Find the reset token (must be unexpired)
     const reset = await queryOne<{ user_id: string; expires_at: Date }>`
       SELECT user_id, expires_at
       FROM password_reset_tokens
@@ -77,10 +73,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Hash new password
     const hashed = await bcrypt.hash(newPassword, 10);
 
-    // 3. Update only active, non-deleted accounts
     const updatedUsers = await queryAsArray<{ id: string; email: string }>`
       UPDATE users
       SET password_hash = ${hashed}
@@ -97,11 +91,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Consume the used token (and clear any stale tokens for this user)
     await sql`DELETE FROM password_reset_tokens WHERE user_id = ${reset.user_id}`;
-
-    // 5. Clear any lingering login lockout counter for this IP on verified reset
-    await redis.del(`login:attempts:${ipAddress}`);
+    await clearRateLimit('login', ipAddress);
 
     await logSecurityEvent({
       actionType: 'password_reset_success',
@@ -125,9 +116,6 @@ export async function POST(req: NextRequest) {
         : err instanceof Error
           ? err.message
           : 'Unknown error';
-    return NextResponse.json(
-      { error: errorMessage },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: errorMessage }, { status: 500 });
   }
 }
