@@ -47,85 +47,134 @@ type CartContextType = {
 const CartContext = createContext<CartContextType | null>(null);
 const STORAGE_KEY = 'spectrumcosmo_cart';
 
-function normalizeCartItem(raw: any): CartItem {
-  const image = raw?.imageUrl ?? raw?.image_url ?? '';
+function normalizeCartItem(raw: Record<string, unknown>): CartItem {
+  const image = String(raw?.imageUrl ?? raw?.image_url ?? '');
+  const rawId = raw?.id;
   const productId =
-    raw?.productId ?? (typeof raw?.id === 'string' ? raw.id.split('__')[0] : raw?.id);
+    raw?.productId ?? (typeof rawId === 'string' ? rawId.split('__')[0] : rawId);
   const variantId = raw?.variantId ?? null;
   const basePrice = Number(raw?.priceMwk ?? raw?.priceUsd ?? raw?.price_usd ?? 0);
 
   return {
-    id: String(raw?.id ?? (variantId ? `${productId}__${variantId}` : productId)),
+    id: String(rawId ?? (variantId ? `${productId}__${variantId}` : productId ?? '')),
     productId: productId ? String(productId) : undefined,
     variantId: variantId ? String(variantId) : null,
     name: String(raw?.name ?? ''),
     image_url: image,
     imageUrl: image,
-    priceMwk: basePrice,
-    priceUsd: basePrice,
-    quantity: Math.max(1, Number(raw?.quantity ?? 1)),
-    selectedSize: raw?.selectedSize ?? null,
-    selectedColor: raw?.selectedColor ?? null,
+    priceMwk: Number.isFinite(basePrice) ? basePrice : 0,
+    priceUsd: Number.isFinite(basePrice) ? basePrice : 0,
+    quantity: Math.max(1, Math.floor(Number(raw?.quantity ?? 1) || 1)),
+    selectedSize: (raw?.selectedSize as string | null | undefined) ?? null,
+    selectedColor: (raw?.selectedColor as string | null | undefined) ?? null,
   };
+}
+
+function readLocalCart(): CartItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((entry) => normalizeCartItem((entry ?? {}) as Record<string, unknown>))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalCart(nextItems: CartItem[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextItems));
+  } catch {
+    // Ignore quota errors on restricted Android browsers
+  }
 }
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const itemsRef = useRef<CartItem[]>([]);
+  itemsRef.current = items;
+
   const isSyncingRef = useRef(false);
   const lastSyncRef = useRef<number>(0);
-  const localItemsRef = useRef<CartItem[]>([]);
-
-  useEffect(() => {
-    localItemsRef.current = items;
-  }, [items]);
-
-  useEffect(() => {
-    fetch('/api/auth/me', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setIsLoggedIn(!!data?.user))
-      .catch(() => setIsLoggedIn(false));
-  }, []);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setIsLoggedIn(Boolean(data?.user));
+      })
+      .catch(() => {
+        if (!cancelled) setIsLoggedIn(false);
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecked(true);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const persistCart = useCallback(async (nextItems: CartItem[]) => {
+    writeLocalCart(nextItems);
+    lastSyncRef.current = Date.now();
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      await fetch('/api/cart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: nextItems }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        console.error('Failed to save cart to server:', err);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authChecked) return;
+    let cancelled = false;
 
     const loadCart = async () => {
-      let initialItems: CartItem[] = [];
-      try {
-        const localCart = localStorage.getItem(STORAGE_KEY);
-        if (localCart) {
-          const parsed = JSON.parse(localCart);
-          initialItems = Array.isArray(parsed) ? parsed.map(normalizeCartItem) : [];
-          if (!cancelled) setItems(initialItems);
-        }
-      } catch {
-        // Ignore malformed local storage
+      const initialItems = readLocalCart();
+      if (!cancelled && initialItems.length > 0 && itemsRef.current.length === 0) {
+        setItems(initialItems);
+        itemsRef.current = initialItems;
       }
 
       try {
         const res = await fetch('/api/cart', { cache: 'no-store' });
         if (res.ok && !cancelled) {
           const data = await res.json();
-          const serverItems = Array.isArray(data.items)
-            ? data.items.map(normalizeCartItem)
+          const serverItems = Array.isArray(data?.items)
+            ? data.items.map((entry: unknown) =>
+                normalizeCartItem((entry ?? {}) as Record<string, unknown>)
+              )
             : [];
 
           if (serverItems.length > 0) {
             setItems(serverItems);
-            try {
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(serverItems));
-            } catch {
-              // Ignore quota errors
-            }
+            itemsRef.current = serverItems;
+            writeLocalCart(serverItems);
             lastSyncRef.current = Date.now();
           } else if (initialItems.length > 0 && !isLoggedIn) {
-            await fetch('/api/cart', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ items: initialItems }),
-            });
+            void persistCart(initialItems);
           }
         }
       } catch (err) {
@@ -135,30 +184,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    loadCart();
+    void loadCart();
     return () => {
       cancelled = true;
     };
-  }, [isLoggedIn]);
-
-  const persistCart = useCallback(async (newItems: CartItem[]) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newItems));
-    } catch {
-      // Ignore quota errors
-    }
-    lastSyncRef.current = Date.now();
-
-    try {
-      await fetch('/api/cart', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: newItems }),
-      });
-    } catch (err) {
-      console.error('Failed to save cart to server:', err);
-    }
-  }, []);
+  }, [authChecked, isLoggedIn, persistCart]);
 
   useEffect(() => {
     if (!isLoggedIn) return;
@@ -173,22 +203,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch('/api/cart', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        const serverItems = Array.isArray(data.items)
-          ? data.items.map(normalizeCartItem)
+        const serverItems = Array.isArray(data?.items)
+          ? data.items.map((entry: unknown) =>
+              normalizeCartItem((entry ?? {}) as Record<string, unknown>)
+            )
           : [];
-        const currentItems = localItemsRef.current;
+        const currentItems = itemsRef.current;
 
         if (currentItems.length > 0 && serverItems.length === 0) return;
+        if (serverItems.length === 0) return;
 
         const currentStr = JSON.stringify(currentItems);
         const serverStr = JSON.stringify(serverItems);
         if (currentStr !== serverStr) {
           setItems(serverItems);
-          try {
-            localStorage.setItem(STORAGE_KEY, serverStr);
-          } catch {
-            // Ignore quota errors
-          }
+          itemsRef.current = serverItems;
+          writeLocalCart(serverItems);
         }
       } catch (err) {
         console.error('Visibility sync error:', err);
@@ -205,64 +235,64 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY) return;
-      try {
-        const parsed = event.newValue ? JSON.parse(event.newValue) : [];
-        const nextItems = Array.isArray(parsed) ? parsed.map(normalizeCartItem) : [];
-        setItems(nextItems);
-        lastSyncRef.current = Date.now();
-      } catch {
-        // Ignore malformed cross-tab payload
-      }
+      const nextItems = readLocalCart();
+      setItems(nextItems);
+      itemsRef.current = nextItems;
+      lastSyncRef.current = Date.now();
     };
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  const addItem = useCallback(
-    (item: AddCartItemInput, qty = 1) => {
-      const normalized = normalizeCartItem(item);
-      setItems((prev) => {
-        const existing = prev.find((i) => i.id === normalized.id);
-        const nextItems = existing
-          ? prev.map((i) =>
-              i.id === normalized.id ? { ...i, quantity: i.quantity + qty } : i
-            )
-          : [...prev, { ...normalized, quantity: Math.max(1, qty) }];
-        void persistCart(nextItems);
-        return nextItems;
-      });
+  const commitCart = useCallback(
+    (nextItems: CartItem[]) => {
+      itemsRef.current = nextItems;
+      setItems(nextItems);
+      void persistCart(nextItems);
     },
     [persistCart]
+  );
+
+  const addItem = useCallback(
+    (item: AddCartItemInput, qty = 1) => {
+      const safeQty = Math.max(1, Math.floor(Number(qty) || 1));
+      const normalized = normalizeCartItem(item as Record<string, unknown>);
+      const prev = itemsRef.current;
+      const existing = prev.find((i) => i.id === normalized.id);
+      const nextItems = existing
+        ? prev.map((i) =>
+            i.id === normalized.id ? { ...i, quantity: i.quantity + safeQty } : i
+          )
+        : [...prev, { ...normalized, quantity: safeQty }];
+      commitCart(nextItems);
+    },
+    [commitCart]
   );
 
   const removeItem = useCallback(
     (id: string) => {
-      setItems((prev) => {
-        const nextItems = prev.filter((i) => i.id !== id);
-        void persistCart(nextItems);
-        return nextItems;
-      });
+      const nextItems = itemsRef.current.filter((i) => i.id !== id);
+      commitCart(nextItems);
     },
-    [persistCart]
+    [commitCart]
   );
 
   const updateQty = useCallback(
     (id: string, qty: number) => {
-      if (qty < 1) return;
-      setItems((prev) => {
-        const nextItems = prev.map((i) => (i.id === id ? { ...i, quantity: qty } : i));
-        void persistCart(nextItems);
-        return nextItems;
-      });
+      const safeQty = Math.floor(Number(qty));
+      if (!Number.isFinite(safeQty) || safeQty < 1) return;
+      const nextItems = itemsRef.current.map((i) =>
+        i.id === id ? { ...i, quantity: safeQty } : i
+      );
+      commitCart(nextItems);
     },
-    [persistCart]
+    [commitCart]
   );
 
   const clearCart = useCallback(() => {
-    setItems([]);
-    void persistCart([]);
-  }, [persistCart]);
+    commitCart([]);
+  }, [commitCart]);
 
   const totalItems = useMemo(
     () => items.reduce((sum, item) => sum + item.quantity, 0),
