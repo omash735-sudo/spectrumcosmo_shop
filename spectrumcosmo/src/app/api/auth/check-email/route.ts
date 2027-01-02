@@ -1,24 +1,48 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { getRedis } from '@/lib/redis';
 import { logSecurityEvent } from '@/lib/security-logger';
+import {
+  getRateLimitAttempts,
+  incrementRateLimit,
+} from '@/lib/rate-limit-db';
 
-// Rate limiting configuration
 const RATE_LIMIT_WINDOW = 60; // 1 minute in seconds
 const RATE_LIMIT_MAX = 10; // 10 requests per minute
 
+interface CheckEmailRow {
+  id: string | number;
+}
+
+function classifyError(err: unknown): { code: string; message: string } {
+  const anyErr = err as { code?: string; cause?: { code?: string }; message?: string };
+  const pgCode = anyErr?.code || anyErr?.cause?.code;
+
+  if (pgCode === '42703') {
+    return { code: 'DB_COLUMN_MISMATCH', message: 'Database schema column mismatch.' };
+  }
+  if (pgCode === '42P01') {
+    return { code: 'DB_TABLE_MISSING', message: 'Required database table is missing.' };
+  }
+  if (pgCode === '28P01' || pgCode === 'ECONNREFUSED' || pgCode === 'ENOTFOUND') {
+    return { code: 'DB_CONNECTION_ERROR', message: 'Database connection failed.' };
+  }
+  return { code: 'CHECK_EMAIL_ERROR', message: 'Internal server error' };
+}
+
 export async function GET(request: NextRequest) {
   const startTime = Date.now();
-  const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0] ||
-                    request.headers.get('x-real-ip') ||
-                    'unknown';
+  const ipAddress =
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    request.headers.get('x-real-ip') ||
+    'unknown';
   const userAgent = request.headers.get('user-agent') || 'unknown';
+  let stage = 'init';
 
   try {
-    const searchParams = request.nextUrl.searchParams;
-    const email = searchParams.get('email');
+    stage = 'parse_query';
+    const rawEmail = request.nextUrl.searchParams.get('email');
+    const email = rawEmail ? rawEmail.trim().toLowerCase() : '';
 
-    // Validate email presence
     if (!email) {
       await logSecurityEvent({
         actionType: 'check_email_failed',
@@ -27,15 +51,11 @@ export async function GET(request: NextRequest) {
         responseStatus: 400,
         ipAddress,
         userAgent,
-        details: { reason: 'Email is required' }
+        details: { reason: 'Email is required' },
       });
-      return NextResponse.json(
-        { error: 'Email is required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Email is required' }, { status: 400 });
     }
 
-    // Validate email format
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
       await logSecurityEvent({
@@ -45,22 +65,15 @@ export async function GET(request: NextRequest) {
         responseStatus: 400,
         ipAddress,
         userAgent,
-        details: { email, reason: 'Invalid email format' }
+        details: { email, reason: 'Invalid email format' },
       });
-      return NextResponse.json(
-        { error: 'Invalid email format' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Invalid email format' }, { status: 400 });
     }
 
-    // Rate limiting using Redis (matching your existing approach)
-    const redis = getRedis();
-    const rateLimitKey = `check-email:${ipAddress}`;
-    const attempts = await redis.get<number>(rateLimitKey) || 0;
-
-    if (attempts >= RATE_LIMIT_MAX) {
-      const ttl = await redis.ttl(rateLimitKey);
-      const secondsLeft = Math.ceil(ttl);
+    stage = 'rate_limit_check';
+    const current = await getRateLimitAttempts('check-email', ipAddress);
+    if (current.attempts >= RATE_LIMIT_MAX) {
+      const secondsLeft = Math.max(1, current.retryAfterSeconds);
 
       await logSecurityEvent({
         actionType: 'rate_limited',
@@ -69,18 +82,16 @@ export async function GET(request: NextRequest) {
         responseStatus: 429,
         ipAddress,
         userAgent,
-        details: { 
+        details: {
           endpoint: 'check-email',
-          attempts,
-          secondsLeft 
-        }
+          attempts: current.attempts,
+          secondsLeft,
+        },
       });
 
       return NextResponse.json(
-        { 
-          error: `Too many requests. Please try again in ${secondsLeft} seconds.` 
-        },
-        { 
+        { error: `Too many requests. Please try again in ${secondsLeft} seconds.` },
+        {
           status: 429,
           headers: {
             'Retry-After': String(secondsLeft),
@@ -89,21 +100,20 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Increment rate limit counter
-    await redis.incr(rateLimitKey);
-    await redis.expire(rateLimitKey, RATE_LIMIT_WINDOW);
+    stage = 'rate_limit_increment';
+    await incrementRateLimit('check-email', ipAddress, RATE_LIMIT_WINDOW);
 
-    // Check if user exists in database
+    stage = 'db_query';
     const sql = getDb();
-    const [user] = await sql`
+    const rows = (await sql`
       SELECT id
       FROM users
-      WHERE email = ${email.toLowerCase()}
+      WHERE email = ${email}
         AND (deleted_at IS NULL OR deleted_at > NOW())
       LIMIT 1
-    `;
+    `) as CheckEmailRow[];
+    const user = rows[0];
 
-    // Log the check (without revealing account existence to the log)
     await logSecurityEvent({
       actionType: 'check_email_success',
       endpoint: '/api/auth/check-email',
@@ -113,32 +123,45 @@ export async function GET(request: NextRequest) {
       userAgent,
       details: {
         email,
-        exists: !!user,
-        duration: Date.now() - startTime
-      }
+        exists: Boolean(user),
+        duration: Date.now() - startTime,
+      },
     });
 
-    // Return ONLY whether the email exists - no other information
     return NextResponse.json({
-      exists: !!user,
+      exists: Boolean(user),
     });
-
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-    console.error('Check email error:', errorMessage);
-
-    await logSecurityEvent({
-      actionType: 'check_email_error',
-      endpoint: '/api/auth/check-email',
-      requestMethod: 'GET',
-      responseStatus: 500,
-      ipAddress,
-      userAgent,
-      details: { error: errorMessage }
+    const anyErr = err as { code?: string; cause?: { code?: string }; message?: string };
+    const mapped = classifyError(err);
+    const errorMessage = anyErr?.message || 'Unknown error';
+    console.error('Check email error:', {
+      stage,
+      code: anyErr?.code || anyErr?.cause?.code,
+      message: errorMessage,
     });
+
+    try {
+      await logSecurityEvent({
+        actionType: 'check_email_error',
+        endpoint: '/api/auth/check-email',
+        requestMethod: 'GET',
+        responseStatus: 500,
+        ipAddress,
+        userAgent,
+        details: { stage, code: mapped.code, error: errorMessage },
+      });
+    } catch (logErr) {
+      console.error('Failed to log check-email error:', logErr);
+    }
 
     return NextResponse.json(
-      { error: 'Internal server error' },
+      {
+        error: mapped.message,
+        code: mapped.code,
+        stage,
+        ...(process.env.NODE_ENV !== 'production' ? { detail: errorMessage } : {}),
+      },
       { status: 500 }
     );
   }
