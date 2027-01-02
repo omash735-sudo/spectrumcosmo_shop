@@ -1,4 +1,3 @@
-// app/api/products/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminFromCookies } from '@/lib/auth';
 import { getDb, queryOne, queryAsArray } from '@/lib/db';
@@ -18,6 +17,8 @@ interface Product {
   is_featured: boolean;
   created_at: Date;
   category_name?: string;
+  avg_rating?: number;
+  review_count?: number;
 }
 
 async function requireAdminSession() {
@@ -30,14 +31,31 @@ async function requireAdminSession() {
 
 export async function GET() {
   try {
-    const sql = getDb();
     const products = await queryAsArray<Product>`
-      SELECT p.*, c.name as category_name
+      SELECT
+        p.*,
+        c.name AS category_name,
+        COALESCE(r.avg_rating, 0)::float AS avg_rating,
+        COALESCE(r.review_count, 0)::int AS review_count
       FROM products p
       LEFT JOIN categories c ON p.category_id = c.id
+      LEFT JOIN (
+        SELECT
+          product_id,
+          ROUND(AVG(rating)::numeric, 2) AS avg_rating,
+          COUNT(*)::int AS review_count
+        FROM reviews
+        WHERE status = 'approved'
+        GROUP BY product_id
+      ) r ON r.product_id = p.id
       ORDER BY p.created_at DESC
     `;
-    return NextResponse.json(products);
+
+    return NextResponse.json(products, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300',
+      },
+    });
   } catch (err) {
     console.error('GET /api/products error:', err);
     return NextResponse.json({ error: 'Failed to fetch products' }, { status: 500 });
@@ -118,7 +136,6 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'ID required' }, { status: 400 });
     }
 
-    const sql = getDb();
     const updatedProduct = await queryOne<Product>`
       UPDATE products SET
         name = COALESCE(${name ?? null}, name),
