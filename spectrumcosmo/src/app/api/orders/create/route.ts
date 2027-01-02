@@ -206,7 +206,94 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const discountAmountMwk = 0; // Validate promo_code server-side before applying non-zero discounts
+    // Server-side promo / reward code validation (MWK)
+    let discountAmountMwk = 0;
+    let appliedPromoCode: string | null = null;
+    let appliedPromoId: number | null = null;
+    const normalizedPromo = String(promo_code || '').trim().toUpperCase();
+
+    if (normalizedPromo) {
+      const promo = await queryOne<{
+        id: number;
+        code: string;
+        discount_type: 'percentage' | 'fixed';
+        discount_value: number;
+        min_order_amount: number | null;
+        max_uses: number | null;
+        uses_count: number | null;
+        per_user_limit: number | null;
+        excluded_product_ids: string[] | null;
+      }>`
+        SELECT
+          id,
+          code,
+          discount_type,
+          discount_value,
+          min_order_amount,
+          max_uses,
+          uses_count,
+          per_user_limit,
+          excluded_product_ids
+        FROM promo_codes
+        WHERE UPPER(code) = ${normalizedPromo}
+          AND is_active = true
+          AND (expires_at IS NULL OR expires_at > NOW())
+          AND (start_date IS NULL OR start_date <= NOW())
+        LIMIT 1
+      `;
+
+      if (!promo) {
+        return NextResponse.json({ error: 'Invalid or expired promo code' }, { status: 400 });
+      }
+
+      if (promo.max_uses && Number(promo.uses_count ?? 0) >= Number(promo.max_uses)) {
+        return NextResponse.json({ error: 'Promo code has reached maximum uses' }, { status: 400 });
+      }
+
+      if (Array.isArray(promo.excluded_product_ids) && promo.excluded_product_ids.length > 0) {
+        const hasExcluded = pricedItems.some(
+          (i) => i.productId && promo.excluded_product_ids!.includes(i.productId)
+        );
+        if (hasExcluded) {
+          return NextResponse.json(
+            { error: 'Promo code cannot be applied to items in your cart' },
+            { status: 400 }
+          );
+        }
+      }
+
+      const minOrder = Number(promo.min_order_amount ?? 0);
+      if (subtotalMwk < minOrder) {
+        return NextResponse.json(
+          { error: `Minimum order of MWK ${minOrder.toLocaleString()} required for promo code` },
+          { status: 400 }
+        );
+      }
+
+      if (userId && Number(promo.per_user_limit ?? 0) > 0) {
+        const usage = await queryOne<{ count: string }>`
+          SELECT COUNT(*)::text AS count
+          FROM promo_code_usage
+          WHERE promo_code_id = ${promo.id} AND user_id::text = ${userId}
+        `;
+        if (Number(usage?.count ?? 0) >= Number(promo.per_user_limit)) {
+          return NextResponse.json(
+            { error: 'You have already used this promo code' },
+            { status: 400 }
+          );
+        }
+      }
+
+      discountAmountMwk =
+        promo.discount_type === 'percentage'
+          ? Math.round((subtotalMwk * Number(promo.discount_value)) / 100)
+          : Math.min(subtotalMwk, Number(promo.discount_value));
+      appliedPromoCode = promo.code;
+      appliedPromoId = promo.id;
+    }
+
+    const normalizedReferral = String(referral_code || '').trim().toUpperCase() || null;
+
     const taxAmountMwk = 0;
     const totalAmountMwk = Math.max(0, subtotalMwk + shippingCostMwk - discountAmountMwk + taxAmountMwk);
 
@@ -274,8 +361,8 @@ export async function POST(req: NextRequest) {
         ${custom_delivery_method || null},
         ${payment_provider_id ?? null},
         'pending',
-        ${promo_code || null},
-        ${referral_code || null},
+        ${appliedPromoCode},
+        ${normalizedReferral},
         ${expiresAt.toISOString()},
         ${orderNumber},
         ${receiptToken},
@@ -289,6 +376,22 @@ export async function POST(req: NextRequest) {
     }
 
     const orderId = created.id;
+
+    if (appliedPromoId != null) {
+      await sql`
+        UPDATE promo_codes
+        SET uses_count = COALESCE(uses_count, 0) + 1
+        WHERE id = ${appliedPromoId}
+      `.catch((err) => console.error(`[${requestId}] Promo usage increment failed:`, err));
+
+      if (userId) {
+        await sql`
+          INSERT INTO promo_code_usage (promo_code_id, user_id, order_id)
+          VALUES (${appliedPromoId}, ${userId}::uuid, ${orderId}::uuid)
+          ON CONFLICT DO NOTHING
+        `.catch(() => {});
+      }
+    }
 
     for (const item of pricedItems) {
       await sql`
@@ -311,14 +414,8 @@ export async function POST(req: NextRequest) {
     const paymentUrl = `${appUrl}/checkout/payment?orderId=${orderId}&token=${receiptToken}`;
     const trackingUrl = `${appUrl}/track-order?ref=${encodeURIComponent(orderNumber)}`;
 
-    let settingsMap: Record<string, string> = {};
     try {
-      const rows = await queryAsArray<{ setting_key: string; setting_value: string }>`
-        SELECT setting_key, setting_value FROM system_settings
-      `;
-      rows.forEach((r) => {
-        settingsMap[r.setting_key] = r.setting_value;
-      });
+      await queryAsArray`SELECT setting_key, setting_value FROM system_settings`;
     } catch {
       // Non-fatal
     }
@@ -360,6 +457,8 @@ export async function POST(req: NextRequest) {
       id: orderId,
       order_number: orderNumber,
       receipt_token: receiptToken,
+      discount_amount: discountAmountMwk,
+      promo_code: appliedPromoCode,
       total_amount: totalAmountMwk,
       currency: displayCurrency,
     });
