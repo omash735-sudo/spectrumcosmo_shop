@@ -37,9 +37,10 @@ async function getEmailTemplate(name: string) {
 
 export async function POST(req: NextRequest) {
   const requestId = crypto.randomUUID().slice(0, 8);
+  let step = 'init';
 
   try {
-    // Optional auth: guests can check out; authenticated users link user_id
+    step = 'auth';
     let userId: string | null = null;
     try {
       const auth = await getVerifiedUser(req);
@@ -50,6 +51,7 @@ export async function POST(req: NextRequest) {
       userId = null;
     }
 
+    step = 'parse_body';
     const body = await req.json();
     const {
       customer_name,
@@ -78,14 +80,15 @@ export async function POST(req: NextRequest) {
 
     if (missingFields.length > 0) {
       return NextResponse.json(
-        { error: `Please fill in: ${missingFields.join(', ')}` },
+        { error: `Please fill in: ${missingFields.join(', ')}`, step, requestId },
         { status: 400 }
       );
     }
 
+    step = 'get_db';
     const sql = getDb();
 
-    // Server-side price lookup (MWK base unit)
+    step = 'price_items';
     const pricedItems: Array<{
       productId: string | null;
       variantId: string | null;
@@ -99,12 +102,12 @@ export async function POST(req: NextRequest) {
     for (const raw of items as OrderItemInput[]) {
       const qty = Math.max(1, Math.floor(Number(raw.quantity || 0)));
       if (!Number.isFinite(qty) || qty < 1) {
-        return NextResponse.json({ error: 'Invalid item quantity' }, { status: 400 });
+        return NextResponse.json({ error: 'Invalid item quantity', step, requestId }, { status: 400 });
       }
 
       const productId = String(raw.product_id || raw.productId || '').trim();
       if (!productId) {
-        return NextResponse.json({ error: 'Missing product identifier' }, { status: 400 });
+        return NextResponse.json({ error: 'Missing product identifier', step, requestId }, { status: 400 });
       }
 
       const dbProduct = await queryOne<{
@@ -121,12 +124,12 @@ export async function POST(req: NextRequest) {
       `;
 
       if (!dbProduct) {
-        return NextResponse.json({ error: 'One or more products were not found' }, { status: 404 });
+        return NextResponse.json({ error: 'One or more products were not found', step, requestId }, { status: 404 });
       }
 
       if (dbProduct.status === 'out_of_stock' || Number(dbProduct.stock_quantity ?? 0) < qty) {
         return NextResponse.json(
-          { error: `${dbProduct.name} is out of stock or has insufficient quantity` },
+          { error: `${dbProduct.name} is out of stock or has insufficient quantity`, step, requestId },
           { status: 409 }
         );
       }
@@ -160,7 +163,7 @@ export async function POST(req: NextRequest) {
 
     const subtotalMwk = pricedItems.reduce((sum, item) => sum + item.subtotalMwk, 0);
 
-    // Server-side delivery fee lookup when delivery_method_id is provided
+    step = 'delivery_method';
     let shippingCostMwk = 0;
     let resolvedDeliveryMethod = String(custom_delivery_method || 'Not specified');
     if (delivery_method_id != null) {
@@ -173,7 +176,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Payment provider lookup
+    step = 'payment_provider';
     let isAutomatic = false;
     let paymentInstructions = '';
     let resolvedPaymentMethod = String(payment_method || 'manual');
@@ -206,7 +209,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Server-side promo / reward code validation (MWK)
+    step = 'promo_lookup';
     let discountAmountMwk = 0;
     let appliedPromoCode: string | null = null;
     let appliedPromoId: number | null = null;
@@ -243,11 +246,11 @@ export async function POST(req: NextRequest) {
       `;
 
       if (!promo) {
-        return NextResponse.json({ error: 'Invalid or expired promo code' }, { status: 400 });
+        return NextResponse.json({ error: 'Invalid or expired promo code', step, requestId }, { status: 400 });
       }
 
       if (promo.max_uses && Number(promo.uses_count ?? 0) >= Number(promo.max_uses)) {
-        return NextResponse.json({ error: 'Promo code has reached maximum uses' }, { status: 400 });
+        return NextResponse.json({ error: 'Promo code has reached maximum uses', step, requestId }, { status: 400 });
       }
 
       if (Array.isArray(promo.excluded_product_ids) && promo.excluded_product_ids.length > 0) {
@@ -256,7 +259,7 @@ export async function POST(req: NextRequest) {
         );
         if (hasExcluded) {
           return NextResponse.json(
-            { error: 'Promo code cannot be applied to items in your cart' },
+            { error: 'Promo code cannot be applied to items in your cart', step, requestId },
             { status: 400 }
           );
         }
@@ -265,11 +268,12 @@ export async function POST(req: NextRequest) {
       const minOrder = Number(promo.min_order_amount ?? 0);
       if (subtotalMwk < minOrder) {
         return NextResponse.json(
-          { error: `Minimum order of MWK ${minOrder.toLocaleString()} required for promo code` },
+          { error: `Minimum order of MWK ${minOrder.toLocaleString()} required for promo code`, step, requestId },
           { status: 400 }
         );
       }
 
+      step = 'promo_usage_check';
       if (userId && Number(promo.per_user_limit ?? 0) > 0) {
         const usage = await queryOne<{ count: string }>`
           SELECT COUNT(*)::text AS count
@@ -278,7 +282,7 @@ export async function POST(req: NextRequest) {
         `;
         if (Number(usage?.count ?? 0) >= Number(promo.per_user_limit)) {
           return NextResponse.json(
-            { error: 'You have already used this promo code' },
+            { error: 'You have already used this promo code', step, requestId },
             { status: 400 }
           );
         }
@@ -302,6 +306,7 @@ export async function POST(req: NextRequest) {
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
     const receiptToken = crypto.randomBytes(24).toString('hex');
 
+    step = 'order_number';
     const lastOrder = await queryOne<{ order_number: string }>`
       SELECT order_number
       FROM orders
@@ -316,6 +321,7 @@ export async function POST(req: NextRequest) {
     }
     const orderNumber = `SPC-${dateStr}-${String(nextSeq).padStart(4, '0')}`;
 
+    step = 'insert_order';
     const created = await queryOne<{ id: string }>`
       INSERT INTO orders (
         customer_name,
@@ -372,11 +378,12 @@ export async function POST(req: NextRequest) {
     `;
 
     if (!created?.id) {
-      return NextResponse.json({ error: 'Failed to create order' }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to create order', step, requestId }, { status: 500 });
     }
 
     const orderId = created.id;
 
+    step = 'promo_usage_insert';
     if (appliedPromoId != null) {
       await sql`
         UPDATE promo_codes
@@ -393,6 +400,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    step = 'insert_order_items';
     for (const item of pricedItems) {
       await sql`
         INSERT INTO order_items (
@@ -414,6 +422,7 @@ export async function POST(req: NextRequest) {
     const paymentUrl = `${appUrl}/checkout/payment?orderId=${orderId}&token=${receiptToken}`;
     const trackingUrl = `${appUrl}/track-order?ref=${encodeURIComponent(orderNumber)}`;
 
+    step = 'system_settings';
     try {
       await queryAsArray`SELECT setting_key, setting_value FROM system_settings`;
     } catch {
@@ -434,6 +443,7 @@ export async function POST(req: NextRequest) {
       tracking_url: trackingUrl,
     };
 
+    step = 'send_email';
     const templateName = isAutomatic ? 'order_confirmation_automatic' : 'payment_instructions';
     const template = await getEmailTemplate(templateName).catch(() => null);
     if (template) {
@@ -462,10 +472,18 @@ export async function POST(req: NextRequest) {
       total_amount: totalAmountMwk,
       currency: displayCurrency,
     });
-  } catch (err) {
-    console.error(`[${requestId}] Fatal error:`, err);
+  } catch (err: any) {
+    console.error(`[${requestId}] Fatal error at step=${step}:`, err);
     return NextResponse.json(
-      { error: `Something went wrong. Please contact support at ${SUPPORT_EMAIL}` },
+      {
+        error: `Something went wrong. Please contact support at ${SUPPORT_EMAIL}`,
+        requestId,
+        step,
+        code: err?.code || err?.cause?.code || null,
+        message: err?.message || String(err),
+        detail: err?.detail || err?.cause?.detail || null,
+        hint: err?.hint || err?.cause?.hint || null,
+      },
       { status: 500 }
     );
   }
