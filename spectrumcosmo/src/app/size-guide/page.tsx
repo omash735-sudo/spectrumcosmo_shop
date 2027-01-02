@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { AlertTriangle, Mail, Ruler, MessageCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Mail, Ruler, MessageCircle, Sparkles } from 'lucide-react';
 import {
   GarmentComparisonGrid,
   PosterScaleComparison,
@@ -8,7 +8,7 @@ import {
 
 export default function SizeGuidePage() {
   return (
-    <main className="min-h-screen bg-[var(--background)] font-sans py-8 sm:py-12 px-3 sm:px-6 lg:px-8">
+    <main className="min-h-screen bg-[var(--background)] py-8 sm:py-12 px-3 sm:px-6 lg:px-8">
       <div className="max-w-6xl mx-auto space-y-8">
         <header className="rounded-2xl border border-[var(--border)] bg-[var(--background-card)] p-5 sm:p-8 space-y-3">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">
@@ -85,28 +85,34 @@ export default function SizeGuidePage() {
             </div>
             <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">
               Please confirm your preferred graphic size before placing customised orders. If a
-              requested size is unsuitable for a particular garment or product, contact us before
-              ordering.
+              requested size is unsuitable for a particular garment or product, submit a custom brief
+              or message us before ordering.
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5 shrink-0">
+            <Link
+              href="/custom-orders"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--primary-hover)] transition"
+            >
+              <Sparkles size={16} /> Request a Custom Order <ArrowRight size={15} />
+            </Link>
             <a
               href="https://wa.me/265893160202"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-semibold text-white"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] px-4 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
             >
               <MessageCircle size={16} /> WhatsApp
             </a>
             <a
               href="mailto:spectrumcosmo01@gmail.com"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] px-4 text-sm font-semibold text-[var(--foreground)]"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] px-4 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
             >
               <Mail size={16} /> Email Support
             </a>
             <Link
               href="/products"
-              className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--border)] px-4 text-sm font-semibold text-[var(--foreground)]"
+              className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--border)] px-4 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
             >
               Browse Catalog
             </Link>
