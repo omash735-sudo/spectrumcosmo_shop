@@ -36,7 +36,7 @@ export async function getRateLimitAttempts(scope: string, bucketKey: string): Pr
   await ensureAuthSecurityTables();
   const sql = getDb();
 
-  const [row] = await sql<{ attempts: number; seconds_left: number }>`
+  const rows = (await sql`
     SELECT
       attempts,
       GREATEST(0, EXTRACT(EPOCH FROM (window_expires_at - NOW())))::int AS seconds_left
@@ -44,8 +44,9 @@ export async function getRateLimitAttempts(scope: string, bucketKey: string): Pr
     WHERE scope = ${scope}
       AND bucket_key = ${bucketKey}
       AND window_expires_at > NOW()
-  `;
+  `) as Array<{ attempts: number; seconds_left: number }>;
 
+  const row = rows[0];
   return {
     attempts: row?.attempts ?? 0,
     retryAfterSeconds: row?.seconds_left ?? 0,
@@ -61,7 +62,7 @@ export async function incrementRateLimit(
   const sql = getDb();
   const expiresAt = new Date(Date.now() + windowSeconds * 1000);
 
-  const [row] = await sql<{ attempts: number; seconds_left: number }>`
+  const rows = (await sql`
     INSERT INTO auth_rate_limits (scope, bucket_key, attempts, window_expires_at)
     VALUES (${scope}, ${bucketKey}, 1, ${expiresAt})
     ON CONFLICT (scope, bucket_key) DO UPDATE
@@ -77,8 +78,9 @@ export async function incrementRateLimit(
     RETURNING
       attempts,
       GREATEST(0, EXTRACT(EPOCH FROM (window_expires_at - NOW())))::int AS seconds_left
-  `;
+  `) as Array<{ attempts: number; seconds_left: number }>;
 
+  const row = rows[0];
   return {
     attempts: row?.attempts ?? 1,
     retryAfterSeconds: row?.seconds_left ?? windowSeconds,
@@ -132,25 +134,29 @@ export async function consumeCaptchaChallenge(
   await ensureAuthSecurityTables();
   const sql = getDb();
 
-  const [row] = await sql<{ answer_hash: string }>`
+  const cleanToken = token.trim();
+  const rows = (await sql`
     SELECT answer_hash
     FROM auth_captcha_challenges
-    WHERE token = ${token.trim()}
+    WHERE token = ${cleanToken}
       AND expires_at > NOW()
-  `;
+  `) as Array<{ answer_hash: string }>;
+
+  const row = rows[0];
   if (!row) return false;
 
   const expected = Buffer.from(row.answer_hash, 'hex');
-  const actual = Buffer.from(hashCaptchaAnswer(token.trim(), answer), 'hex');
+  const actual = Buffer.from(hashCaptchaAnswer(cleanToken, answer), 'hex');
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
     return false;
   }
 
   // Atomic single-use delete
-  const deleted = await sql<{ token: string }>`
+  const deleted = (await sql`
     DELETE FROM auth_captcha_challenges
-    WHERE token = ${token.trim()}
+    WHERE token = ${cleanToken}
     RETURNING token
-  `;
+  `) as Array<{ token: string }>;
+
   return deleted.length > 0;
 }
