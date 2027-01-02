@@ -22,7 +22,7 @@ interface LoginRequest {
 }
 
 interface LoginUserRow {
-  id: string;
+  id: string | number;
   name: string;
   email: string;
   password_hash: string | null;
@@ -108,7 +108,7 @@ async function sendVerificationEmail(email: string, name: string, token: string)
   });
 }
 
-async function createEmailVerification(userId: string) {
+async function createEmailVerification(userId: string | number) {
   const sql = getDb();
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
@@ -239,6 +239,8 @@ export async function POST(req: NextRequest) {
 
     stage = 'session_issue';
     await clearRateLimit('login', ipAddress);
+
+    const numericUserId = Number(user.id);
     await logSecurityEvent({
       actionType: 'successful_login',
       endpoint: '/api/auth/login',
@@ -246,8 +248,12 @@ export async function POST(req: NextRequest) {
       responseStatus: 200,
       ipAddress,
       userAgent,
-      userId: user.id,
-      details: { email: user.email, duration: Date.now() - startTime },
+      userId: Number.isFinite(numericUserId) ? numericUserId : undefined,
+      details: {
+        email: user.email,
+        userIdRaw: String(user.id),
+        duration: Date.now() - startTime,
+      },
     });
 
     const token = jwt.sign(
