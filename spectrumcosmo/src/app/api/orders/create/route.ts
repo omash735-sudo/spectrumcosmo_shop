@@ -35,11 +35,17 @@ async function getEmailTemplate(name: string) {
   return templates[0] || null;
 }
 
+function createTxRef(): string {
+  const suffix = crypto.randomBytes(5).toString('hex').toUpperCase();
+  return `SC-${Date.now()}-${suffix}`;
+}
+
 export async function POST(req: NextRequest) {
   const requestId = crypto.randomUUID().slice(0, 8);
+  const sql = getDb();
+  let inTransaction = false;
 
   try {
-    // Optional auth: guests can check out; authenticated users link user_id
     let userId: string | null = null;
     try {
       const auth = await getVerifiedUser(req);
@@ -65,14 +71,15 @@ export async function POST(req: NextRequest) {
       payment_method,
       promo_code,
       referral_code,
+      tx_ref,
       currency = 'MWK',
     } = body;
 
     const resolvedLocation = String(location || delivery_address || '').trim();
+    const normalizedEmail = String(customer_email || '').trim();
     const missingFields: string[] = [];
-    if (!customer_name) missingFields.push('Full name');
-    if (!customer_email) missingFields.push('Email address');
-    if (!phone_number) missingFields.push('Phone number');
+    if (!String(customer_name || '').trim()) missingFields.push('Full name');
+    if (!String(phone_number || '').trim()) missingFields.push('Phone number');
     if (!resolvedLocation) missingFields.push('Delivery location');
     if (!Array.isArray(items) || items.length === 0) missingFields.push('Items');
 
@@ -83,11 +90,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sql = getDb();
-
-    // Server-side price lookup (MWK base unit)
     const pricedItems: Array<{
-      productId: string | null;
+      productId: string;
       variantId: string | null;
       name: string;
       quantity: number;
@@ -160,9 +164,8 @@ export async function POST(req: NextRequest) {
 
     const subtotalMwk = pricedItems.reduce((sum, item) => sum + item.subtotalMwk, 0);
 
-    // Server-side delivery fee lookup when delivery_method_id is provided
     let shippingCostMwk = 0;
-    let resolvedDeliveryMethod = String(custom_delivery_method || 'Not specified');
+    let resolvedDeliveryMethod = String(custom_delivery_method || 'Blantyre / Lilongwe Delivery');
     if (delivery_method_id != null) {
       const dm = await queryOne<{ name: string; fee: number | null }>`
         SELECT name, fee FROM delivery_methods WHERE id = ${Number(delivery_method_id)} LIMIT 1
@@ -173,7 +176,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Payment provider lookup
     let isAutomatic = false;
     let paymentInstructions = '';
     let resolvedPaymentMethod = String(payment_method || 'manual');
@@ -206,7 +208,6 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Server-side promo / reward code validation (MWK)
     let discountAmountMwk = 0;
     let appliedPromoCode: string | null = null;
     let appliedPromoId: number | null = null;
@@ -293,6 +294,7 @@ export async function POST(req: NextRequest) {
     }
 
     const normalizedReferral = String(referral_code || '').trim().toUpperCase() || null;
+    const resolvedTxRef = String(tx_ref || '').trim() || createTxRef();
 
     const taxAmountMwk = 0;
     const totalAmountMwk = Math.max(0, subtotalMwk + shippingCostMwk - discountAmountMwk + taxAmountMwk);
@@ -301,6 +303,9 @@ export async function POST(req: NextRequest) {
     const expiresAt = new Date(now.getTime() + 30 * 60 * 1000);
     const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
     const receiptToken = crypto.randomBytes(24).toString('hex');
+
+    await sql`BEGIN`;
+    inTransaction = true;
 
     const lastOrder = await queryOne<{ order_number: string }>`
       SELECT order_number
@@ -338,13 +343,14 @@ export async function POST(req: NextRequest) {
         payment_status,
         promo_code,
         referral_code,
+        tx_ref,
         expires_at,
         order_number,
         receipt_token,
         currency
       ) VALUES (
         ${String(customer_name).trim()},
-        ${String(customer_email).trim()},
+        ${normalizedEmail || null},
         ${String(phone_number).trim()},
         ${resolvedLocation},
         ${notes || ''},
@@ -363,6 +369,7 @@ export async function POST(req: NextRequest) {
         'pending',
         ${appliedPromoCode},
         ${normalizedReferral},
+        ${resolvedTxRef},
         ${expiresAt.toISOString()},
         ${orderNumber},
         ${receiptToken},
@@ -372,7 +379,7 @@ export async function POST(req: NextRequest) {
     `;
 
     if (!created?.id) {
-      return NextResponse.json({ error: 'Failed to create order' }, { status: 500 });
+      throw new Error('Failed to create order');
     }
 
     const orderId = created.id;
@@ -382,14 +389,14 @@ export async function POST(req: NextRequest) {
         UPDATE promo_codes
         SET uses_count = COALESCE(uses_count, 0) + 1
         WHERE id = ${appliedPromoId}
-      `.catch((err) => console.error(`[${requestId}] Promo usage increment failed:`, err));
+      `;
 
       if (userId) {
         await sql`
           INSERT INTO promo_code_usage (promo_code_id, user_id, order_id)
           VALUES (${appliedPromoId}, ${userId}::uuid, ${orderId}::uuid)
           ON CONFLICT DO NOTHING
-        `.catch(() => {});
+        `;
       }
     }
 
@@ -410,8 +417,11 @@ export async function POST(req: NextRequest) {
       `;
     }
 
+    await sql`COMMIT`;
+    inTransaction = false;
+
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || '';
-    const paymentUrl = `${appUrl}/checkout/payment?orderId=${orderId}&token=${receiptToken}`;
+    const paymentUrl = `${appUrl}/checkout/payment?orderId=${orderId}&token=${receiptToken}&tx_ref=${encodeURIComponent(resolvedTxRef)}`;
     const trackingUrl = `${appUrl}/track-order?ref=${encodeURIComponent(orderNumber)}`;
 
     try {
@@ -434,28 +444,31 @@ export async function POST(req: NextRequest) {
       tracking_url: trackingUrl,
     };
 
-    const templateName = isAutomatic ? 'order_confirmation_automatic' : 'payment_instructions';
-    const template = await getEmailTemplate(templateName).catch(() => null);
-    if (template) {
-      await sendMail({
-        to: String(customer_email).trim(),
-        subject: renderEmailTemplate(template.subject, placeholders),
-        text: `Order ${orderNumber} created. Total: ${displayCurrency} ${displayTotal}. Track: ${trackingUrl}`,
-        html: renderEmailTemplate(template.html_template, placeholders),
-      }).catch((err) => console.error(`[${requestId}] Email failed:`, err));
-    } else {
-      await sendMail({
-        to: String(customer_email).trim(),
-        subject: `Order ${orderNumber} — Complete Your Payment`,
-        text: `Order ${orderNumber} created. Total: ${displayCurrency} ${displayTotal}. Pay: ${paymentUrl}`,
-        html: `<p>Hello ${placeholders.customer_name},</p><p>Order <strong>${orderNumber}</strong> total: <strong>${displayCurrency} ${displayTotal}</strong>.</p><p><a href="${paymentUrl}">Complete Payment</a> · <a href="${trackingUrl}">Track Order</a></p><p>Support: ${SUPPORT_EMAIL}</p>`,
-      }).catch((err) => console.error(`[${requestId}] Email failed:`, err));
+    if (normalizedEmail) {
+      const templateName = isAutomatic ? 'order_confirmation_automatic' : 'payment_instructions';
+      const template = await getEmailTemplate(templateName).catch(() => null);
+      if (template) {
+        await sendMail({
+          to: normalizedEmail,
+          subject: renderEmailTemplate(template.subject, placeholders),
+          text: `Order ${orderNumber} created. Total: ${displayCurrency} ${displayTotal}. Track: ${trackingUrl}`,
+          html: renderEmailTemplate(template.html_template, placeholders),
+        }).catch((err) => console.error(`[${requestId}] Email failed:`, err));
+      } else {
+        await sendMail({
+          to: normalizedEmail,
+          subject: `Order ${orderNumber} — Complete Your Payment`,
+          text: `Order ${orderNumber} created. Total: ${displayCurrency} ${displayTotal}. Pay: ${paymentUrl}`,
+          html: `<p>Hello ${placeholders.customer_name},</p><p>Order <strong>${orderNumber}</strong> total: <strong>${displayCurrency} ${displayTotal}</strong>.</p><p><a href="${paymentUrl}">Complete Payment</a> · <a href="${trackingUrl}">Track Order</a></p><p>Support: ${SUPPORT_EMAIL}</p>`,
+        }).catch((err) => console.error(`[${requestId}] Email failed:`, err));
+      }
     }
 
     return NextResponse.json({
       success: true,
       id: orderId,
       order_number: orderNumber,
+      tx_ref: resolvedTxRef,
       receipt_token: receiptToken,
       discount_amount: discountAmountMwk,
       promo_code: appliedPromoCode,
@@ -463,6 +476,9 @@ export async function POST(req: NextRequest) {
       currency: displayCurrency,
     });
   } catch (err) {
+    if (inTransaction) {
+      await sql`ROLLBACK`.catch(() => {});
+    }
     console.error(`[${requestId}] Fatal error:`, err);
     return NextResponse.json(
       { error: `Something went wrong. Please contact support at ${SUPPORT_EMAIL}` },
