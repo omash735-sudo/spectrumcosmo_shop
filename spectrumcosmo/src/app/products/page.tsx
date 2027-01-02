@@ -2,8 +2,8 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Search, SlidersHorizontal, X } from 'lucide-react';
-import ProductCard, { ProductCardProduct } from '@/components/storefront/ProductCard';
+import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react';
+import ProductCard, { type ProductCardProduct } from '@/components/storefront/ProductCard';
 
 interface CatalogProduct extends ProductCardProduct {
   id: string;
@@ -18,15 +18,45 @@ interface CatalogProduct extends ProductCardProduct {
   category_slug?: string | null;
   stock_quantity?: number | string | null;
   is_featured?: boolean;
+  featured_rank?: number | null;
+  featured_order?: number | null;
+  created_at?: string | null;
+  sales_count?: number | null;
+  sold_count?: number | null;
+  order_count?: number | null;
 }
 
 interface CategoryOption {
   id: string | number;
   name: string;
   slug?: string;
+  is_active?: boolean;
 }
 
+type SortOption = 'featured' | 'newest' | 'price-asc' | 'price-desc' | 'best-selling';
+
+const SORT_LABELS: Record<SortOption, string> = {
+  featured: 'Featured',
+  newest: 'Newest Arrivals',
+  'price-asc': 'Price: Low to High',
+  'price-desc': 'Price: High to Low',
+  'best-selling': 'Best Selling',
+};
+
 const SEARCH_URL_DEBOUNCE_MS = 275;
+
+function parseSort(raw: string | null): SortOption {
+  if (
+    raw === 'featured' ||
+    raw === 'newest' ||
+    raw === 'price-asc' ||
+    raw === 'price-desc' ||
+    raw === 'best-selling'
+  ) {
+    return raw;
+  }
+  return 'featured';
+}
 
 function matchesSelectedCategoryOption(cat: CategoryOption, selected: string): boolean {
   if (!selected || selected === 'all') return false;
@@ -38,29 +68,71 @@ function matchesSelectedCategoryOption(cat: CategoryOption, selected: string): b
   );
 }
 
+function getSalesScore(item: CatalogProduct): number {
+  const candidates = [item.sales_count, item.sold_count, item.order_count];
+  for (const val of candidates) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+  return 0;
+}
+
+function getCreatedTimestamp(item: CatalogProduct): number {
+  if (item.created_at) {
+    const parsed = Date.parse(item.created_at);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const numericId = Number(item.id);
+  return Number.isFinite(numericId) ? numericId : 0;
+}
+
 function ProductsCatalogContent() {
   const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const initialCategory = searchParams.get('category') || 'all';
-  const initialQuery = searchParams.get('q') || '';
-  const initialSort = searchParams.get('sort') || 'featured';
+  const urlCategory = searchParams.get('category') || 'all';
+  const urlQuery = searchParams.get('q') || '';
+  const urlSort = parseSort(searchParams.get('sort'));
 
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
-  const [searchTerm, setSearchTerm] = useState(initialQuery);
-  const [sortBy, setSortBy] = useState(initialSort);
+
+  const [selectedCategory, setSelectedCategory] = useState(urlCategory);
+  const [searchTerm, setSearchTerm] = useState(urlQuery);
+  const [sortBy, setSortBy] = useState<SortOption>(urlSort);
+  const [panelOpen, setPanelOpen] = useState(false);
 
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const isTypingRef = useRef(false);
 
   useEffect(() => {
-    setSelectedCategory(searchParams.get('category') || 'all');
-    setSearchTerm(searchParams.get('q') || '');
-    setSortBy(searchParams.get('sort') || 'featured');
-  }, [searchParams]);
+    setSelectedCategory(urlCategory);
+    setSortBy(urlSort);
+    if (!isTypingRef.current) {
+      setSearchTerm(urlQuery);
+    }
+  }, [urlCategory, urlQuery, urlSort]);
+
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        setPanelOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPanelOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [panelOpen]);
 
   const clearPendingSearchSync = useCallback(() => {
     if (searchDebounceRef.current) {
@@ -72,12 +144,12 @@ function ProductsCatalogContent() {
   useEffect(() => clearPendingSearchSync, [clearPendingSearchSync]);
 
   const syncUrl = useCallback(
-    (nextCategory: string, nextQuery: string, nextSort: string) => {
+    (nextCategory: string, nextQuery: string, nextSort: SortOption) => {
       clearPendingSearchSync();
       const params = new URLSearchParams();
       if (nextCategory && nextCategory !== 'all') params.set('category', nextCategory);
       if (nextQuery.trim()) params.set('q', nextQuery.trim());
-      if (nextSort && nextSort !== 'featured') params.set('sort', nextSort);
+      if (nextSort !== 'featured') params.set('sort', nextSort);
 
       const queryString = params.toString();
       router.replace(queryString ? `/products?${queryString}` : '/products', {
@@ -88,9 +160,10 @@ function ProductsCatalogContent() {
   );
 
   const scheduleSearchUrlSync = useCallback(
-    (nextCategory: string, nextQuery: string, nextSort: string) => {
+    (nextCategory: string, nextQuery: string, nextSort: SortOption) => {
       clearPendingSearchSync();
       searchDebounceRef.current = setTimeout(() => {
+        isTypingRef.current = false;
         syncUrl(nextCategory, nextQuery, nextSort);
       }, SEARCH_URL_DEBOUNCE_MS);
     },
@@ -123,7 +196,9 @@ function ProductsCatalogContent() {
             : Array.isArray(cData?.categories)
             ? cData.categories
             : [];
-          if (!cancelled) setCategories(list);
+          if (!cancelled) {
+            setCategories(list.filter((c: CategoryOption) => c && c.is_active !== false));
+          }
         }
       } catch (err) {
         console.error('Failed to load catalog:', err);
@@ -132,11 +207,21 @@ function ProductsCatalogContent() {
       }
     };
 
-    loadCatalog();
+    void loadCatalog();
     return () => {
       cancelled = true;
     };
   }, [API_BASE]);
+
+  const hasAnyConfiguredFeatured = useMemo(
+    () => products.some((p) => Boolean(p?.is_featured)),
+    [products]
+  );
+
+  const hasAnySalesData = useMemo(
+    () => products.some((p) => getSalesScore(p) > 0),
+    [products]
+  );
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -176,16 +261,76 @@ function ProductsCatalogContent() {
     if (sortBy === 'price-desc') {
       return [...list].sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
     }
-    return [...list].sort(
-      (a, b) => Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured))
-    );
-  }, [products, categories, selectedCategory, searchTerm, sortBy]);
+    if (sortBy === 'newest') {
+      return [...list].sort((a, b) => getCreatedTimestamp(b) - getCreatedTimestamp(a));
+    }
+    if (sortBy === 'best-selling') {
+      if (!hasAnySalesData) {
+        return [...list].sort(
+          (a, b) =>
+            Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured)) ||
+            getCreatedTimestamp(b) - getCreatedTimestamp(a)
+        );
+      }
+      return [...list].sort(
+        (a, b) =>
+          getSalesScore(b) - getSalesScore(a) ||
+          Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured))
+      );
+    }
+
+    // Featured: merchandising-first with fallback to newest/catalog order
+    if (!hasAnyConfiguredFeatured) {
+      return [...list].sort((a, b) => getCreatedTimestamp(b) - getCreatedTimestamp(a));
+    }
+    return [...list].sort((a, b) => {
+      const featDiff = Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured));
+      if (featDiff !== 0) return featDiff;
+      const rankA = Number.isFinite(Number(a.featured_rank ?? a.featured_order))
+        ? Number(a.featured_rank ?? a.featured_order)
+        : Number.MAX_SAFE_INTEGER;
+      const rankB = Number.isFinite(Number(b.featured_rank ?? b.featured_order))
+        ? Number(b.featured_rank ?? b.featured_order)
+        : Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+      return getCreatedTimestamp(b) - getCreatedTimestamp(a);
+    });
+  }, [
+    products,
+    categories,
+    selectedCategory,
+    searchTerm,
+    sortBy,
+    hasAnyConfiguredFeatured,
+    hasAnySalesData,
+  ]);
+
+  const activeCategoryLabel = useMemo(() => {
+    if (selectedCategory === 'all') return '';
+    const match = categories.find((c) => matchesSelectedCategoryOption(c, selectedCategory));
+    return match?.name || selectedCategory;
+  }, [categories, selectedCategory]);
+
+  const activeFilterCount =
+    (selectedCategory !== 'all' ? 1 : 0) + (sortBy !== 'featured' ? 1 : 0);
+
+  const handleSelectCategory = (nextValue: string) => {
+    setSelectedCategory(nextValue);
+    syncUrl(nextValue, searchTerm, sortBy);
+  };
+
+  const handleSelectSort = (nextSort: SortOption) => {
+    setSortBy(nextSort);
+    syncUrl(selectedCategory, searchTerm, nextSort);
+  };
 
   const handleClearFilters = () => {
     clearPendingSearchSync();
+    isTypingRef.current = false;
     setSelectedCategory('all');
     setSearchTerm('');
     setSortBy('featured');
+    setPanelOpen(false);
     router.replace('/products', { scroll: false });
   };
 
@@ -193,8 +338,8 @@ function ProductsCatalogContent() {
     selectedCategory !== 'all' || Boolean(searchTerm.trim()) || sortBy !== 'featured';
 
   return (
-    <div className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8 font-sans">
+      <div className="max-w-7xl mx-auto space-y-5">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--foreground)]">
@@ -205,8 +350,8 @@ function ProductsCatalogContent() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="relative w-full sm:w-64">
+          <div className="flex items-center gap-2.5">
+            <div className="relative flex-1 sm:w-64">
               <Search
                 size={16}
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--foreground-muted)]"
@@ -216,75 +361,177 @@ function ProductsCatalogContent() {
                 value={searchTerm}
                 onChange={(e) => {
                   const value = e.target.value;
+                  isTypingRef.current = true;
                   setSearchTerm(value);
                   scheduleSearchUrlSync(selectedCategory, value, sortBy);
                 }}
                 placeholder="Search products..."
-                className="w-full pl-9 pr-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--background-card)] text-sm text-[var(--foreground)]"
+                className="w-full min-h-[44px] pl-9 pr-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--background-card)] text-sm text-[var(--foreground)]"
               />
             </div>
 
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal size={16} className="text-[var(--foreground-muted)]" />
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setSortBy(value);
-                  syncUrl(selectedCategory, searchTerm, value);
-                }}
-                className="rounded-xl border border-[var(--border)] bg-[var(--background-card)] px-3 py-2 text-sm text-[var(--foreground)]"
+            <div className="relative shrink-0" ref={panelRef}>
+              <button
+                type="button"
+                onClick={() => setPanelOpen((prev) => !prev)}
+                aria-expanded={panelOpen}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--background-card)] px-3.5 py-2 text-sm font-semibold text-[var(--foreground)] hover:border-[var(--primary)] transition"
               >
-                <option value="featured">Featured</option>
-                <option value="price-asc">Price: Low to High</option>
-                <option value="price-desc">Price: High to Low</option>
-              </select>
+                <SlidersHorizontal size={16} />
+                <span>Filter &amp; Sort</span>
+                {activeFilterCount > 0 && (
+                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[11px] font-bold text-white tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+                <ChevronDown
+                  size={15}
+                  className={`transition-transform ${panelOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {panelOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Filter and sort products"
+                  className="fixed inset-x-3 bottom-3 z-40 rounded-2xl border border-[var(--border)] bg-[var(--background-card)] p-4 shadow-2xl sm:absolute sm:inset-auto sm:right-0 sm:mt-2 sm:w-80 space-y-4"
+                >
+                  <div className="flex items-center justify-between border-b border-[var(--border)] pb-2.5">
+                    <span className="text-sm font-bold text-[var(--foreground)]">
+                      Filter &amp; Sort
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPanelOpen(false)}
+                      className="rounded-lg p-1.5 text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)]"
+                      aria-label="Close filter panel"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--foreground-muted)]">
+                      Sort By
+                    </p>
+                    <div className="grid grid-cols-1 gap-1">
+                      {(Object.keys(SORT_LABELS) as SortOption[]).map((key) => {
+                        const active = sortBy === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => handleSelectSort(key)}
+                            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-sm transition ${
+                              active
+                                ? 'bg-[var(--primary)]/10 font-semibold text-[var(--primary)]'
+                                : 'text-[var(--foreground)] hover:bg-[var(--background-secondary)]'
+                            }`}
+                          >
+                            <span>{SORT_LABELS[key]}</span>
+                            {active && <Check size={15} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--foreground-muted)]">
+                      Category
+                    </p>
+                    <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCategory('all')}
+                        className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-sm transition ${
+                          selectedCategory === 'all'
+                            ? 'bg-[var(--primary)]/10 font-semibold text-[var(--primary)]'
+                            : 'text-[var(--foreground)] hover:bg-[var(--background-secondary)]'
+                        }`}
+                      >
+                        <span>All Gear</span>
+                        {selectedCategory === 'all' && <Check size={15} />}
+                      </button>
+                      {categories.map((cat) => {
+                        const nextValue = cat.slug || String(cat.id);
+                        const active = matchesSelectedCategoryOption(cat, selectedCategory);
+                        return (
+                          <button
+                            key={String(cat.id)}
+                            type="button"
+                            onClick={() => handleSelectCategory(nextValue)}
+                            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 text-sm transition ${
+                              active
+                                ? 'bg-[var(--primary)]/10 font-semibold text-[var(--primary)]'
+                                : 'text-[var(--foreground)] hover:bg-[var(--background-secondary)]'
+                            }`}
+                          >
+                            <span>{cat.name}</span>
+                            {active && <Check size={15} />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+                    <button
+                      type="button"
+                      onClick={handleClearFilters}
+                      className="min-h-[40px] px-3 text-xs font-semibold text-[var(--foreground-muted)] hover:text-[var(--foreground)]"
+                    >
+                      Reset all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPanelOpen(false)}
+                      className="min-h-[40px] rounded-xl bg-[var(--primary)] px-4 text-xs font-semibold text-white"
+                    >
+                      Show {filteredProducts.length} items
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedCategory('all');
-              syncUrl('all', searchTerm, sortBy);
-            }}
-            className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition ${
-              selectedCategory === 'all'
-                ? 'bg-[var(--primary)] text-white'
-                : 'bg-[var(--background-secondary)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
-            }`}
-          >
-            All
-          </button>
-          {categories.map((cat) => {
-            const isActive = matchesSelectedCategoryOption(cat, selectedCategory);
-            const nextValue = cat.slug || String(cat.id);
-            return (
+        {/* Compact status & active chips row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[var(--foreground-muted)] tabular-nums">
+              {loading
+                ? 'Loading catalog…'
+                : `${filteredProducts.length} ${filteredProducts.length === 1 ? 'item' : 'items'}`}
+            </span>
+
+            {activeCategoryLabel && (
               <button
                 type="button"
-                key={String(cat.id)}
-                onClick={() => {
-                  setSelectedCategory(nextValue);
-                  syncUrl(nextValue, searchTerm, sortBy);
-                }}
-                className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-[var(--primary)] text-white'
-                    : 'bg-[var(--background-secondary)] text-[var(--foreground-muted)] hover:text-[var(--foreground)]'
-                }`}
+                onClick={() => handleSelectCategory('all')}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-full bg-[var(--primary)]/10 px-3 text-xs font-semibold text-[var(--primary)]"
               >
-                {cat.name}
+                {activeCategoryLabel} <X size={12} />
               </button>
-            );
-          })}
+            )}
+
+            {sortBy !== 'featured' && (
+              <button
+                type="button"
+                onClick={() => handleSelectSort('featured')}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--background-card)] px-3 text-xs font-medium text-[var(--foreground)]"
+              >
+                {SORT_LABELS[sortBy]} <X size={12} />
+              </button>
+            )}
+          </div>
 
           {hasActiveFilters && (
             <button
               type="button"
               onClick={handleClearFilters}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+              className="inline-flex min-h-[32px] items-center gap-1 px-2.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-full"
             >
               <X size={13} /> Clear filters
             </button>
