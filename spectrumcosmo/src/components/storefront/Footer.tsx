@@ -53,7 +53,6 @@ export default function Footer() {
 
   useEffect(() => {
     let active = true;
-    // Public endpoint — /api/admin/social-links is blocked by middleware (401) for guests
     fetch('/api/social-links')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -128,6 +127,7 @@ export default function Footer() {
   const quickLinks = [
     { href: '/', label: 'Home' },
     { href: '/products', label: 'Products' },
+    { href: '/custom-orders', label: 'Custom Orders' },
     { href: '/account/tracking', label: 'Track Order' },
     { href: '/reviews', label: 'Reviews' },
     { href: '/account', label: 'Account' },
@@ -144,15 +144,16 @@ export default function Footer() {
   ];
 
   const paymentIcons = [
-    { icon: CreditCard, name: 'Card' },
-    { icon: Smartphone, name: 'Mobile Money' },
-    { icon: Handshake, name: 'Cash' },
+    { icon: CreditCard, name: 'PayChangu / Card' },
+    { icon: Smartphone, name: 'OneKhusa / Mobile' },
+    { icon: Handshake, name: 'Cash / Proof' },
   ];
 
   const companyName = settings?.store_name || 'SpectrumCosmo';
   const companyAddress = settings?.store_address || 'Blantyre & Lilongwe, Malawi';
   const companyEmail = settings?.store_email || 'spectrumcosmo01@gmail.com';
   const companyPhone = settings?.store_phone || '+265 893 16 02 02';
+  const telHref = `tel:${companyPhone.replace(/[^\d+]/g, '')}`;
   const footerCopyright = settings?.footer_copyright || 'All rights reserved.';
 
   return (
@@ -174,14 +175,14 @@ export default function Footer() {
               </p>
             </div>
 
-            <form onSubmit={handleSubscribe} className="w-full sm:w-80 md:w-72 lg:w-80">
+            <form onSubmit={handleSubscribe} className="w-full max-w-md md:w-80 lg:w-96">
               <div className="flex">
                 <input
                   type="email"
                   value={emailSub}
                   onChange={(e) => setEmailSub(e.target.value)}
                   placeholder="Your email address"
-                  className="flex-1 px-3 sm:px-4 py-2.5 sm:py-3 rounded-l-xl bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--primary)] placeholder-[var(--foreground-muted)] min-h-[44px]"
+                  className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 sm:py-3 rounded-l-xl bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[var(--primary)] placeholder-[var(--foreground-muted)] min-h-[44px]"
                   required
                   disabled={submitting}
                 />
@@ -189,7 +190,7 @@ export default function Footer() {
                   type="submit"
                   disabled={submitting}
                   aria-label="Subscribe to newsletter"
-                  className="bg-[var(--primary)] hover:bg-[var(--primary-hover)] px-4 sm:px-5 rounded-r-xl transition disabled:opacity-50 text-white min-h-[44px] flex items-center justify-center"
+                  className="bg-[var(--primary)] hover:bg-[var(--primary-hover)] px-4 sm:px-5 rounded-r-xl transition disabled:opacity-50 text-white min-h-[44px] flex items-center justify-center shrink-0"
                 >
                   {submitting ? (
                     <Loader2 size={16} className="sm:w-[18px] sm:h-[18px] animate-spin" />
@@ -200,7 +201,7 @@ export default function Footer() {
               </div>
               {subStatus && (
                 <p
-                  className={`text-[10px] sm:text-xs mt-1.5 ${
+                  className={`text-[10px] sm:text-xs mt-1.5 text-center md:text-left ${
                     subStatus.type === 'success' ? 'text-emerald-500' : 'text-red-500'
                   }`}
                 >
@@ -213,14 +214,14 @@ export default function Footer() {
       </div>
 
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-8 sm:py-10 md:py-12">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-6 sm:gap-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-6 sm:gap-8 text-center sm:text-left">
           <div className="lg:col-span-4 space-y-3 sm:space-y-4">
             <img
               src={logoSvgSrc}
               alt={companyName}
               width={140}
               height={48}
-              className="object-contain"
+              className="object-contain mx-auto sm:mx-0"
               onError={(e) => {
                 e.currentTarget.src = logoPngSrc;
               }}
@@ -232,11 +233,11 @@ export default function Footer() {
                 objectFit: 'contain',
               }}
             />
-            <p className="text-xs sm:text-sm text-[var(--foreground-muted)] leading-relaxed">
+            <p className="text-xs sm:text-sm text-[var(--foreground-muted)] leading-relaxed max-w-sm mx-auto sm:mx-0">
               Wear your excitement with pride. Premium custom apparel and anime merchandise for
               Blantyre, Lilongwe, and beyond.
             </p>
-            <div className="flex flex-wrap gap-1.5 sm:gap-2 pt-1 sm:pt-2">
+            <div className="flex flex-wrap justify-center sm:justify-start gap-1.5 sm:gap-2 pt-1 sm:pt-2">
               {socialLinks.map((social) => {
                 const url = links[social.key as keyof SocialLinks];
                 if (!url) return null;
@@ -327,7 +328,7 @@ export default function Footer() {
                   Privacy Policy
                 </Link>
               </li>
-              <li>
+              <li className="flex justify-center sm:justify-start font-sans">
                 <CookieSettingsButton />
               </li>
             </ul>
@@ -338,22 +339,22 @@ export default function Footer() {
               Contact Us
             </h3>
             <ul className="space-y-1.5 sm:space-y-2 mb-3 sm:mb-4">
-              <li className="flex items-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
+              <li className="flex items-start justify-center sm:justify-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
                 <Mail size={14} className="text-neutral-950 dark:text-white flex-shrink-0 mt-0.5" />
                 <a href={`mailto:${companyEmail}`} className="hover:text-[var(--primary)] transition">
                   {companyEmail}
                 </a>
               </li>
-              <li className="flex items-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
+              <li className="flex items-start justify-center sm:justify-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
                 <Smartphone
                   size={14}
                   className="text-neutral-950 dark:text-white flex-shrink-0 mt-0.5"
                 />
-                <a href={`tel:${companyPhone}`} className="hover:text-[var(--primary)] transition">
+                <a href={telHref} className="hover:text-[var(--primary)] transition">
                   {companyPhone}
                 </a>
               </li>
-              <li className="flex items-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
+              <li className="flex items-start justify-center sm:justify-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
                 <MapPin
                   size={14}
                   className="text-neutral-950 dark:text-white flex-shrink-0 mt-0.5"
@@ -361,12 +362,12 @@ export default function Footer() {
                 <span>{companyAddress}</span>
               </li>
             </ul>
-            <div className="flex flex-wrap gap-1.5 sm:gap-2 pt-1 sm:pt-2">
-              {paymentIcons.map((payment, idx) => {
+            <div className="flex flex-wrap justify-center sm:justify-start gap-1.5 sm:gap-2 pt-1 sm:pt-2">
+              {paymentIcons.map((payment) => {
                 const Icon = payment.icon;
                 return (
                   <div
-                    key={idx}
+                    key={payment.name}
                     className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 bg-[var(--background)] rounded-lg border border-[var(--border)]"
                   >
                     <Icon size={14} className="text-neutral-950 dark:text-white shrink-0" />
@@ -380,8 +381,8 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="border-t border-[var(--border)] mt-6 sm:mt-8 pt-4 sm:pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 sm:gap-3">
-          <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] text-center sm:text-left">
+        <div className="border-t border-[var(--border)] mt-6 sm:mt-8 pt-4 sm:pt-6 grid grid-cols-1 md:grid-cols-3 items-center gap-2 sm:gap-3 text-center">
+          <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] md:text-left">
             © {new Date().getFullYear()} {companyName}. {footerCopyright}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-[10px] sm:text-xs">
@@ -405,7 +406,7 @@ export default function Footer() {
             </Link>
             <CookieSettingsButton />
           </div>
-          <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] italic text-center sm:text-left">
+          <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] italic md:text-right">
             &ldquo;Wear your excitement with pride&rdquo;
           </p>
         </div>
