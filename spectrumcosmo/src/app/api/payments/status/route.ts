@@ -1,14 +1,24 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
+import { getVerifiedUser } from '@/lib/auth';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function timingSafeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const orderId = (searchParams.get('orderId') || '').trim();
     const txRef = (searchParams.get('tx_ref') || searchParams.get('txRef') || '').trim();
+    const token = (searchParams.get('token') || '').trim();
 
     if (!orderId && !txRef) {
       return NextResponse.json({ error: 'Provide orderId or tx_ref' }, { status: 400 });
@@ -23,7 +33,9 @@ export async function GET(req: NextRequest) {
     const orders = orderId
       ? await sql`
           SELECT
-            id,
+            id::text AS id,
+            user_id::text AS user_id,
+            receipt_token,
             order_number,
             status,
             payment_status,
@@ -39,7 +51,9 @@ export async function GET(req: NextRequest) {
         `
       : await sql`
           SELECT
-            id,
+            id::text AS id,
+            user_id::text AS user_id,
+            receipt_token,
             order_number,
             status,
             payment_status,
@@ -61,6 +75,25 @@ export async function GET(req: NextRequest) {
 
     if (orderId && txRef && order.tx_ref && order.tx_ref !== txRef) {
       return NextResponse.json({ error: 'Order and tx_ref do not match' }, { status: 404 });
+    }
+
+    let isAuthorized = false;
+    if (token && order.receipt_token && timingSafeEquals(token, order.receipt_token)) {
+      isAuthorized = true;
+    }
+    if (!isAuthorized) {
+      try {
+        const auth = await getVerifiedUser(req);
+        if (!auth?.error && auth?.user?.id && order.user_id === String(auth.user.id)) {
+          isAuthorized = true;
+        }
+      } catch {
+        // Ignore auth check failures
+      }
+    }
+
+    if (!isAuthorized) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const attempts = txRef
