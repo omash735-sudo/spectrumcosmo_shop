@@ -11,17 +11,11 @@ export async function GET(req: NextRequest) {
     const txRef = (searchParams.get('tx_ref') || searchParams.get('txRef') || '').trim();
 
     if (!orderId && !txRef) {
-      return NextResponse.json(
-        { error: 'Provide orderId or tx_ref' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Provide orderId or tx_ref' }, { status: 400 });
     }
 
     if (orderId && !UUID_REGEX.test(orderId)) {
-      return NextResponse.json(
-        { error: 'Invalid orderId format' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Invalid orderId format' }, { status: 400 });
     }
 
     const sql = getDb();
@@ -65,6 +59,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
+    if (orderId && txRef && order.tx_ref && order.tx_ref !== txRef) {
+      return NextResponse.json({ error: 'Order and tx_ref do not match' }, { status: 404 });
+    }
+
     const attempts = txRef
       ? await sql`
           SELECT
@@ -77,7 +75,6 @@ export async function GET(req: NextRequest) {
             currency,
             status,
             provider_reference,
-            tan,
             checkout_url,
             verified_at,
             created_at,
@@ -86,7 +83,7 @@ export async function GET(req: NextRequest) {
           WHERE order_id = ${order.id}::uuid
             AND tx_ref = ${txRef}
           ORDER BY created_at DESC
-          LIMIT 5
+          LIMIT 1
         `
       : await sql`
           SELECT
@@ -99,7 +96,6 @@ export async function GET(req: NextRequest) {
             currency,
             status,
             provider_reference,
-            tan,
             checkout_url,
             verified_at,
             created_at,
@@ -107,16 +103,14 @@ export async function GET(req: NextRequest) {
           FROM payment_attempts
           WHERE order_id = ${order.id}::uuid
           ORDER BY created_at DESC
-          LIMIT 5
+          LIMIT 1
         `;
 
     const latestAttempt = attempts[0] ?? null;
-    const terminalStatuses = new Set(['paid', 'failed', 'reversed', 'refunded', 'expired']);
+    const orderTerminal = new Set(['paid', 'reversed', 'refunded', 'cancelled']);
     const isTerminal =
-      terminalStatuses.has(String(order.payment_status || '').toLowerCase()) ||
-      (latestAttempt
-        ? terminalStatuses.has(String(latestAttempt.status || '').toLowerCase())
-        : false);
+      orderTerminal.has(String(order.payment_status || '').toLowerCase()) ||
+      String(latestAttempt?.status || '').toLowerCase() === 'paid';
 
     return NextResponse.json(
       {
@@ -126,8 +120,8 @@ export async function GET(req: NextRequest) {
           status: order.status,
           paymentStatus: order.payment_status,
           paymentMethod: order.payment_method,
-          totalAmount: Number(order.total_amount),
-          currency: order.currency,
+          totalAmount: Number(order.total_amount ?? 0),
+          currency: order.currency || 'MWK',
           txRef: order.tx_ref,
           paidAt: order.paid_at,
           expiresAt: order.expires_at,
@@ -139,31 +133,22 @@ export async function GET(req: NextRequest) {
               provider: latestAttempt.provider,
               flow: latestAttempt.flow,
               paymentKind: latestAttempt.payment_kind,
-              amount: Number(latestAttempt.amount),
-              currency: latestAttempt.currency,
+              amount: Number(latestAttempt.amount ?? 0),
+              currency: latestAttempt.currency || 'MWK',
               status: latestAttempt.status,
               providerReference: latestAttempt.provider_reference,
-              tan: latestAttempt.tan,
               checkoutUrl: latestAttempt.checkout_url,
               verifiedAt: latestAttempt.verified_at,
               createdAt: latestAttempt.created_at,
               updatedAt: latestAttempt.updated_at,
             }
           : null,
-        attempts,
         isTerminal,
       },
-      {
-        headers: {
-          'Cache-Control': 'no-store, max-age=0',
-        },
-      }
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
   } catch (err) {
     console.error('Payment status poll error:', err);
-    return NextResponse.json(
-      { error: 'Failed to load payment status' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Failed to load payment status' }, { status: 500 });
   }
 }
