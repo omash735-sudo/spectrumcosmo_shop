@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   Loader2,
   MessageCircle,
   Trash2,
@@ -21,7 +22,7 @@ import { CheckoutFormData, PaymentProvider } from '@/lib/types/order';
 const AUTO_PROVIDERS = new Set(['paychangu', 'onekhusa']);
 const PENDING_PAYMENT_KEY = 'spectrumcosmo_pending_payment';
 const CHECKOUT_DRAFT_KEY = 'spectrumcosmo_checkout_draft';
-// Replace with Spectrum Cosmo's WhatsApp number (international format, no + or spaces)
+// Spectrum Cosmo WhatsApp support & order handoff (0893160202 -> 265893160202)
 const WHATSAPP_NUMBER = '265893160202';
 
 const INITIAL_FORM: CheckoutFormData = {
@@ -53,10 +54,14 @@ export default function CheckoutPage() {
   const [preferredCourier, setPreferredCourier] = useState('');
   const [hasDraft, setHasDraft] = useState(false);
 
+  const [showPromoBox, setShowPromoBox] = useState(false);
   const [promoCode, setPromoCode] = useState('');
-  const [promoDiscount, setPromoDiscount] = useState(0);
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  const [promoDiscountMwk, setPromoDiscountMwk] = useState(0);
+  const [validatingPromo, setValidatingPromo] = useState(false);
+  const [promoFeedback, setPromoFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
   const [referralCode, setReferralCode] = useState('');
-  const [referralDiscount, setReferralDiscount] = useState(0);
 
   const [paymentProviders, setPaymentProviders] = useState<{
     automatic: PaymentProvider[];
@@ -143,7 +148,6 @@ export default function CheckoutPage() {
         const manualList: PaymentProvider[] = data.manual || [];
         setPaymentProviders({ automatic: autoList, manual: manualList });
 
-        // Preselect first available provider for faster ~30s checkout
         setSelectedPaymentProvider((prev) => prev ?? autoList[0] ?? manualList[0] ?? null);
       } catch (err) {
         console.error('Failed to load payment providers:', err);
@@ -166,10 +170,66 @@ export default function CheckoutPage() {
     [items]
   );
 
+  // Re-check applied promo if cart subtotal changes
+  useEffect(() => {
+    if (!appliedPromoCode) return;
+    setAppliedPromoCode(null);
+    setPromoDiscountMwk(0);
+    setPromoFeedback({ ok: false, text: 'Cart changed — re-apply promo code.' });
+  }, [subtotalMwk, appliedPromoCode]);
+
   const subtotalDisplay = useMemo(() => subtotalMwk * fxRate, [subtotalMwk, fxRate]);
-  const discountAmount = promoDiscount + referralDiscount;
+  const discountDisplay = useMemo(
+    () => Math.min(subtotalDisplay, promoDiscountMwk * fxRate),
+    [subtotalDisplay, promoDiscountMwk, fxRate]
+  );
   const deliveryFee = 0; // Confirmed by server / courier quote
-  const finalTotalDisplay = Math.max(0, subtotalDisplay - discountAmount + deliveryFee);
+  const finalTotalDisplay = Math.max(0, subtotalDisplay - discountDisplay + deliveryFee);
+
+  const handleApplyPromo = async () => {
+    const code = promoCode.trim().toUpperCase();
+    if (!code || validatingPromo) return;
+
+    setValidatingPromo(true);
+    setPromoFeedback(null);
+
+    try {
+      const productIds = items.map((item) => String((item as any).productId ?? item.id));
+      const res = await fetch('/api/validate-promo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          cartTotal: subtotalMwk,
+          productIds,
+        }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data?.valid) {
+        setAppliedPromoCode(null);
+        setPromoDiscountMwk(0);
+        setPromoFeedback({ ok: false, text: data?.error || 'Invalid or expired promo code' });
+        return;
+      }
+
+      const discountMwk = Math.max(0, Math.min(subtotalMwk, Number(data.discountAmount ?? 0)));
+      setPromoCode(code);
+      setAppliedPromoCode(data.promoCode?.code || code);
+      setPromoDiscountMwk(discountMwk);
+      setPromoFeedback({
+        ok: true,
+        text: `Applied ${data.promoCode?.code || code} (-${formatCurrencyAmount(discountMwk * fxRate, currency)})`,
+      });
+      toast.success('Promo code applied');
+    } catch {
+      setAppliedPromoCode(null);
+      setPromoDiscountMwk(0);
+      setPromoFeedback({ ok: false, text: 'Could not validate promo code' });
+    } finally {
+      setValidatingPromo(false);
+    }
+  };
 
   const providerKey = useMemo(
     () =>
@@ -189,6 +249,8 @@ export default function CheckoutPage() {
         providerKey,
         courier: preferredCourier.trim(),
         subtotalMwk,
+        promo: appliedPromoCode || '',
+        referral: referralCode.trim().toUpperCase(),
         lines: items.map((item) => {
           const raw = item as any;
           return {
@@ -198,7 +260,7 @@ export default function CheckoutPage() {
           };
         }),
       }),
-    [currency, providerKey, preferredCourier, subtotalMwk, items]
+    [currency, providerKey, preferredCourier, subtotalMwk, appliedPromoCode, referralCode, items]
   );
 
   const handleUpdateForm = useCallback((field: keyof CheckoutFormData, value: string) => {
@@ -206,9 +268,7 @@ export default function CheckoutPage() {
   }, []);
 
   const whatsappUrl = useMemo(() => {
-    const lines = items
-      .map((i) => `- ${i.name} x${i.quantity}`)
-      .join('\n');
+    const lines = items.map((i) => `- ${i.name} x${i.quantity}`).join('\n');
     const msg = `Hi Spectrum Cosmo! I need help with my order:\n${lines || '(No items yet)'}\nTotal: ${formatCurrencyAmount(finalTotalDisplay, currency)}\nArea: ${form.location || 'Blantyre / Lilongwe'}`;
     return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`;
   }, [items, finalTotalDisplay, currency, form.location]);
@@ -248,9 +308,12 @@ export default function CheckoutPage() {
       const isAutomated =
         selectedPaymentProvider.type === 'automatic' || AUTO_PROVIDERS.has(providerKey);
 
+      const totalMwk = Math.max(0, subtotalMwk - promoDiscountMwk + deliveryFee);
+
       const payload = {
         customer_name: form.name.trim(),
-        customer_email: form.email.trim() || `${form.phone.replace(/\D/g, '')}@guest.spectrumcosmo.shop`,
+        customer_email:
+          form.email.trim() || `${form.phone.replace(/\D/g, '')}@guest.spectrumcosmo.shop`,
         phone_number: form.phone.trim(),
         delivery_address: form.location.trim(),
         notes: form.notes.trim(),
@@ -261,12 +324,12 @@ export default function CheckoutPage() {
         tx_ref: attemptTxRef,
         idempotency_key: attemptTxRef,
         subtotal: subtotalMwk,
-        discount_amount: discountAmount,
+        discount_amount: promoDiscountMwk,
         delivery_fee: deliveryFee,
         tax_amount: 0,
-        total_amount: Math.max(0, subtotalMwk - discountAmount + deliveryFee),
-        promo_code: promoCode.trim() || undefined,
-        referral_code: referralCode.trim() || undefined,
+        total_amount: totalMwk,
+        promo_code: appliedPromoCode || promoCode.trim().toUpperCase() || undefined,
+        referral_code: referralCode.trim().toUpperCase() || undefined,
         items: items.map((item) => {
           const raw = item as any;
           const unitMwk = Number(raw.priceMwk ?? item.priceUsd ?? 0);
@@ -512,7 +575,9 @@ export default function CheckoutPage() {
                           {provider.name}
                         </div>
                         <div className="text-xs text-[var(--foreground-muted)]">
-                          {provider.type === 'automatic' ? 'Instant checkout' : 'Manual proof of payment'}
+                          {provider.type === 'automatic'
+                            ? 'Instant checkout'
+                            : 'Manual proof of payment'}
                         </div>
                       </button>
                     );
@@ -551,6 +616,66 @@ export default function CheckoutPage() {
                 })}
               </ul>
 
+              {/* Toggleable Promo / Reward + Optional Referral Attribution */}
+              <div className="border-t border-[var(--border)] pt-3 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPromoBox((v) => !v)}
+                  className="text-xs font-medium text-[var(--primary)] hover:underline"
+                >
+                  {showPromoBox ? 'Hide promo / referral codes' : 'Have a promo, reward, or referral code?'}
+                </button>
+
+                {showPromoBox && (
+                  <div className="space-y-2.5 pt-1">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={promoCode}
+                        onChange={(e) => {
+                          setPromoCode(e.target.value.toUpperCase());
+                          if (appliedPromoCode) {
+                            setAppliedPromoCode(null);
+                            setPromoDiscountMwk(0);
+                          }
+                        }}
+                        placeholder="Promo or reward code"
+                        className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs uppercase focus:outline-none focus:border-[var(--primary)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        disabled={validatingPromo || !promoCode.trim()}
+                        className="rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] px-3.5 py-2 text-xs font-semibold text-[var(--foreground)] disabled:opacity-50"
+                      >
+                        {validatingPromo ? '...' : 'Apply'}
+                      </button>
+                    </div>
+
+                    {promoFeedback && (
+                      <p
+                        className={`text-xs flex items-center gap-1 ${
+                          promoFeedback.ok ? 'text-emerald-600' : 'text-red-500'
+                        }`}
+                      >
+                        {promoFeedback.ok && <Check size={13} />}
+                        <span>{promoFeedback.text}</span>
+                      </p>
+                    )}
+
+                    <div>
+                      <input
+                        type="text"
+                        value={referralCode}
+                        onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                        placeholder="Referred by a friend? (optional)"
+                        className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-xs uppercase focus:outline-none focus:border-[var(--primary)]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="border-t border-[var(--border)] pt-3 space-y-1.5 text-sm">
                 <div className="flex justify-between text-[var(--foreground-muted)]">
                   <span>Subtotal</span>
@@ -558,11 +683,13 @@ export default function CheckoutPage() {
                     {formatCurrencyAmount(subtotalDisplay, currency)}
                   </span>
                 </div>
-                {discountAmount > 0 && (
+                {discountDisplay > 0 && (
                   <div className="flex justify-between text-emerald-600">
-                    <span>Discount</span>
+                    <span>
+                      Discount{appliedPromoCode ? ` (${appliedPromoCode})` : ''}
+                    </span>
                     <span className="tabular-nums">
-                      -{formatCurrencyAmount(discountAmount, currency)}
+                      -{formatCurrencyAmount(discountDisplay, currency)}
                     </span>
                   </div>
                 )}
