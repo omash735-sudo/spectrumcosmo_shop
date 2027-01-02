@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getDb } from '@/lib/db';
-import { getRedis } from '@/lib/redis';
 import { sendMail } from '@/lib/mailer';
+import { incrementRateLimit } from '@/lib/rate-limit-db';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -25,11 +25,12 @@ export async function POST(req: NextRequest) {
       req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       req.headers.get('x-real-ip') ||
       'unknown';
-    const redis = getRedis();
-    const rlKey = `resend-verification:${ip}:${email}`;
-    const count = await redis.incr(rlKey);
-    if (count === 1) await redis.expire(rlKey, 60 * 5);
-    if (count > 3) {
+    const { attempts } = await incrementRateLimit(
+      'resend-verification',
+      `${ip}:${email}`,
+      60 * 5
+    );
+    if (attempts > 3) {
       return NextResponse.json(
         { error: 'Please wait a few minutes before requesting another verification email.' },
         { status: 429 }
