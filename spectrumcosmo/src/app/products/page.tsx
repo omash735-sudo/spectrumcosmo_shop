@@ -1,8 +1,9 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Check, ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Check, ChevronDown, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import ProductCard, { type ProductCardProduct } from '@/components/storefront/ProductCard';
 
 interface CatalogProduct extends ProductCardProduct {
@@ -84,6 +85,19 @@ function getCreatedTimestamp(item: CatalogProduct): number {
   }
   const numericId = Number(item.id);
   return Number.isFinite(numericId) ? numericId : 0;
+}
+
+function CatalogSkeletonGrid() {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+      {Array.from({ length: 10 }).map((_, idx) => (
+        <div
+          key={idx}
+          className="h-72 rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] animate-pulse"
+        />
+      ))}
+    </div>
+  );
 }
 
 function ProductsCatalogContent() {
@@ -171,13 +185,13 @@ function ProductsCatalogContent() {
   );
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const loadCatalog = async () => {
       setLoading(true);
       try {
         const [productsRes, categoriesRes] = await Promise.all([
-          fetch(`${API_BASE}/api/products`, { cache: 'no-store' }),
-          fetch(`${API_BASE}/api/categories`, { cache: 'no-store' }),
+          fetch(`${API_BASE}/api/products`, { cache: 'no-store', signal: controller.signal }),
+          fetch(`${API_BASE}/api/categories`, { cache: 'no-store', signal: controller.signal }),
         ]);
 
         if (productsRes.ok) {
@@ -187,7 +201,7 @@ function ProductsCatalogContent() {
             : Array.isArray(pData?.products)
             ? pData.products
             : [];
-          if (!cancelled) setProducts(list);
+          if (!controller.signal.aborted) setProducts(list);
         }
         if (categoriesRes.ok) {
           const cData = await categoriesRes.json();
@@ -196,21 +210,21 @@ function ProductsCatalogContent() {
             : Array.isArray(cData?.categories)
             ? cData.categories
             : [];
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setCategories(list.filter((c: CategoryOption) => c && c.is_active !== false));
           }
         }
       } catch (err) {
-        console.error('Failed to load catalog:', err);
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          console.error('Failed to load catalog:', err);
+        }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     void loadCatalog();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [API_BASE]);
 
   const hasAnyConfiguredFeatured = useMemo(
@@ -279,7 +293,6 @@ function ProductsCatalogContent() {
       );
     }
 
-    // Featured: merchandising-first with fallback to newest/catalog order
     if (!hasAnyConfiguredFeatured) {
       return [...list].sort((a, b) => getCreatedTimestamp(b) - getCreatedTimestamp(a));
     }
@@ -324,6 +337,12 @@ function ProductsCatalogContent() {
     syncUrl(selectedCategory, searchTerm, nextSort);
   };
 
+  const handleClearSearch = () => {
+    isTypingRef.current = false;
+    setSearchTerm('');
+    syncUrl(selectedCategory, '', sortBy);
+  };
+
   const handleClearFilters = () => {
     clearPendingSearchSync();
     isTypingRef.current = false;
@@ -337,8 +356,12 @@ function ProductsCatalogContent() {
   const hasActiveFilters =
     selectedCategory !== 'all' || Boolean(searchTerm.trim()) || sortBy !== 'featured';
 
+  const customOrderHref = searchTerm.trim()
+    ? `/custom-orders?q=${encodeURIComponent(searchTerm.trim())}`
+    : '/custom-orders';
+
   return (
-    <div className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8 font-sans">
+    <div className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto space-y-5">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
           <div>
@@ -366,8 +389,18 @@ function ProductsCatalogContent() {
                   scheduleSearchUrlSync(selectedCategory, value, sortBy);
                 }}
                 placeholder="Search products..."
-                className="w-full min-h-[44px] pl-9 pr-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--background-card)] text-sm text-[var(--foreground)]"
+                className="w-full min-h-[44px] pl-9 pr-9 py-2 rounded-xl border border-[var(--border)] bg-[var(--background-card)] text-sm text-[var(--foreground)]"
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)] hover:text-[var(--foreground)]"
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
 
             <div className="relative shrink-0" ref={panelRef}>
@@ -497,7 +530,6 @@ function ProductsCatalogContent() {
           </div>
         </div>
 
-        {/* Compact status & active chips row */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[var(--foreground-muted)] tabular-nums">
@@ -539,26 +571,33 @@ function ProductsCatalogContent() {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
-            {Array.from({ length: 10 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="h-72 rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] animate-pulse"
-              />
-            ))}
-          </div>
+          <CatalogSkeletonGrid />
         ) : filteredProducts.length === 0 ? (
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--background-card)] p-10 text-center space-y-3">
-            <p className="text-base font-semibold text-[var(--foreground)]">
-              No matching products found
-            </p>
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white"
-            >
-              Reset Catalog Filters
-            </button>
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--background-card)] p-10 text-center space-y-4">
+            <div className="space-y-1">
+              <p className="text-base font-semibold text-[var(--foreground)]">
+                No matching products found
+              </p>
+              <p className="text-sm text-[var(--foreground-muted)]">
+                Try another filter, or ask us to source or make what you have in mind.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2 text-sm font-semibold text-[var(--foreground)] hover:border-[var(--primary)]"
+              >
+                Reset Catalog Filters
+              </button>
+              <Link
+                href={customOrderHref}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white hover:bg-[var(--primary-hover)]"
+              >
+                <Sparkles size={15} />
+                Request a Custom Order
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
@@ -576,8 +615,10 @@ export default function ProductsPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[var(--background)] flex items-center justify-center">
-          <div className="w-8 h-8 border-2 border-[var(--border)] border-t-[var(--primary)] rounded-full animate-spin" />
+        <div className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8">
+          <div className="max-w-7xl mx-auto">
+            <CatalogSkeletonGrid />
+          </div>
         </div>
       }
     >
