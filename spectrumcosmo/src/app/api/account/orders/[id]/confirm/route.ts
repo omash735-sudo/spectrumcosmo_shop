@@ -9,7 +9,10 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   const { id: orderId } = await params;
   const { response } = await req.json();
@@ -23,7 +26,7 @@ export async function POST(
   const [order] = await sql`
     SELECT id, status, customer_name, order_number 
     FROM orders 
-    WHERE id = ${orderId} AND user_id = ${user.id}
+    WHERE id = ${orderId} AND user_id = ${userId}::uuid
   `;
 
   if (!order) {
@@ -38,31 +41,33 @@ export async function POST(
     SELECT * FROM delivery_confirmations WHERE order_id = ${orderId}
   `;
 
+  const archivedAt = response === 'received' ? new Date().toISOString() : null;
+
   if (existing) {
     await sql`
       UPDATE delivery_confirmations 
       SET response = ${response}, responded_at = NOW(),
           order_archived = ${response === 'received'},
-          archived_at = ${response === 'received' ? new Date() : null}
+          archived_at = ${archivedAt}
       WHERE order_id = ${orderId}
     `;
   } else {
     await sql`
       INSERT INTO delivery_confirmations (order_id, response, responded_at, order_archived, archived_at)
-      VALUES (${orderId}, ${response}, NOW(), ${response === 'received'}, ${response === 'received' ? new Date() : null})
+      VALUES (${orderId}, ${response}, NOW(), ${response === 'received'}, ${archivedAt})
     `;
   }
 
   if (response === 'received') {
     await createNotification({
-      userId: user.id,
+      userId,
       title: 'Delivery Confirmed',
       message: `You confirmed receipt of order #${order.order_number?.slice(-8) || orderId.slice(-8)}. Thank you!`,
       type: 'order_update',
     });
   } else if (response === 'not_received') {
     await createNotification({
-      userId: user.id,
+      userId,
       title: 'We Are Investigating',
       message: `We have received your report about order #${order.order_number?.slice(-8) || orderId.slice(-8)}. Our team will investigate and contact you within 24 hours.`,
       type: 'order_update',
@@ -71,7 +76,7 @@ export async function POST(
     });
   } else if (response === 'disputed') {
     await createNotification({
-      userId: user.id,
+      userId,
       title: 'Dispute Registered',
       message: `Your dispute for order #${order.order_number?.slice(-8) || orderId.slice(-8)} has been registered. We will review and contact you within 48 hours.`,
       type: 'order_update',
@@ -89,20 +94,20 @@ export async function POST(
     if (response === 'not_received') {
       await createAdminNotification({
         title: 'Delivery Issue Reported',
-        body: `Customer ${order.customer_name} (${user.email}) reported non-receipt of order #${order.order_number?.slice(-8) || orderId.slice(-8)}.\n\nOrder ID: ${orderId}\nCustomer ID: ${user.id}\nReported at: ${new Date().toLocaleString()}`,
+        body: `Customer ${order.customer_name} (${user.email}) reported non-receipt of order #${order.order_number?.slice(-8) || orderId.slice(-8)}.\n\nOrder ID: ${orderId}\nCustomer ID: ${userId}\nReported at: ${new Date().toLocaleString()}`,
         audience_type: 'specific',
         specific_customer_ids: adminIds,
         sent_by: 'system',
-        metadata: { orderId, customerId: user.id, type: 'delivery_issue', priority: 'high' },
+        metadata: { orderId, customerId: userId, type: 'delivery_issue', priority: 'high' },
       });
     } else if (response === 'disputed') {
       await createAdminNotification({
         title: 'Order Dispute Filed',
-        body: `Customer ${order.customer_name} (${user.email}) filed a dispute for order #${order.order_number?.slice(-8) || orderId.slice(-8)}.\n\nOrder ID: ${orderId}\nCustomer ID: ${user.id}\nFiled at: ${new Date().toLocaleString()}`,
+        body: `Customer ${order.customer_name} (${user.email}) filed a dispute for order #${order.order_number?.slice(-8) || orderId.slice(-8)}.\n\nOrder ID: ${orderId}\nCustomer ID: ${userId}\nFiled at: ${new Date().toLocaleString()}`,
         audience_type: 'specific',
         specific_customer_ids: adminIds,
         sent_by: 'system',
-        metadata: { orderId, customerId: user.id, type: 'dispute', priority: 'urgent' },
+        metadata: { orderId, customerId: userId, type: 'dispute', priority: 'urgent' },
       });
     }
   }
