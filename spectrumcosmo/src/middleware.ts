@@ -41,7 +41,9 @@ export function middleware(request: NextRequest) {
 
   if (pathname.startsWith('/account') && !pathname.startsWith('/account/tracking')) {
     if (!userToken) {
-      return NextResponse.redirect(new URL('/auth/login', request.url));
+      const authUrl = new URL('/auth', request.url);
+      authUrl.searchParams.set('next', pathname);
+      return NextResponse.redirect(authUrl);
     }
   }
 
