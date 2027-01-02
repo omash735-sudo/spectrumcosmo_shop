@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import nodemailer from 'nodemailer';
 import { getDb } from '@/lib/db';
 import { logSecurityEvent, isIPBlocked, recordFailedLogin } from '@/lib/security-logger';
 import { getRedis } from '@/lib/redis';
-import crypto from 'crypto';
-import nodemailer from 'nodemailer';
+import { setUserSessionCookie } from '@/lib/auth-cookie';
 
 interface LoginRequest {
   email: string;
   password: string;
+  captchaToken?: string;
+  captchaAnswer?: string;
 }
 
 const LOGIN_CONFIG = {
@@ -44,18 +47,13 @@ async function sendVerificationEmail(email: string, name: string, token: string)
             Verify Email Address
           </a>
         </div>
-        <p style="font-size: 14px; color: #666;">Or copy and paste this link into your browser:</p>
-        <p style="font-size: 12px; color: #999; word-break: break-all;">${verificationUrl}</p>
         <p style="font-size: 14px; color: #666;">This link expires in 24 hours.</p>
-        <p style="font-size: 14px; color: #666;">If you didn't create an account, please ignore this email.</p>
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;" />
-        <p style="font-size: 12px; color: #999; text-align: center;">SpectrumCosmo - Wear your excitement with pride</p>
       </div>
     `,
   });
 }
 
-async function createEmailVerification(userId: string, email: string) {
+async function createEmailVerification(userId: string) {
   const sql = getDb();
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date();
@@ -66,84 +64,58 @@ async function createEmailVerification(userId: string, email: string) {
     INSERT INTO email_verifications (user_id, token, expires_at)
     VALUES (${userId}, ${token}, ${expiresAt})
   `;
-
   return token;
 }
 
 export async function POST(req: NextRequest) {
   const startTime = Date.now();
-  const ipAddress = req.headers.get('x-forwarded-for')?.split(',')[0] ||
-                    req.headers.get('x-real-ip') ||
-                    'unknown';
+  const ipAddress =
+    req.headers.get('x-forwarded-for')?.split(',')[0] ||
+    req.headers.get('x-real-ip') ||
+    'unknown';
   const userAgent = req.headers.get('user-agent') || 'unknown';
 
   try {
-    const isGloballyBlocked = await isIPBlocked(ipAddress);
-    if (isGloballyBlocked) {
-      await logSecurityEvent({
-        actionType: 'blocked_ip',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 403,
-        ipAddress,
-        userAgent,
-        details: { reason: 'IP is globally blocked' }
-      });
-      return NextResponse.json(
-        { error: 'Access denied. Please contact support.' },
-        { status: 403 }
-      );
+    if (await isIPBlocked(ipAddress)) {
+      return NextResponse.json({ error: 'Access denied. Please contact support.' }, { status: 403 });
     }
 
-    const body = await req.json() as LoginRequest;
-    const { email, password } = body;
+    const body = (await req.json()) as LoginRequest;
+    const { email, password, captchaToken, captchaAnswer } = body;
 
     if (!email || !password) {
-      await logSecurityEvent({
-        actionType: 'failed_login',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 400,
-        ipAddress,
-        userAgent,
-        details: { reason: 'Missing credentials' }
-      });
-      return NextResponse.json(
-        { error: 'Email and password are required' },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
     const redis = getRedis();
-
     const rateLimitKey = `login:attempts:${ipAddress}`;
-    const attempts = await redis.get<number>(rateLimitKey) || 0;
+    const attempts = (await redis.get<number>(rateLimitKey)) || 0;
 
     if (attempts >= LOGIN_CONFIG.maxAttempts) {
       const ttl = await redis.ttl(rateLimitKey);
-      const minutesLeft = Math.ceil(ttl / 60);
-
-      await logSecurityEvent({
-        actionType: 'rate_limited',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 429,
-        ipAddress,
-        userAgent,
-        details: { attempts, minutesLeft }
-      });
-
+      const minutesLeft = Math.max(1, Math.ceil(ttl / 60));
       return NextResponse.json(
         { error: `Too many failed attempts. Please try again in ${minutesLeft} minutes.` },
         { status: 429 }
       );
     }
 
+    if (attempts >= 3) {
+      if (!captchaToken || !captchaAnswer) {
+        return NextResponse.json({ requiresCaptcha: true }, { status: 428 });
+      }
+      const expected = await redis.get<string>(`captcha:${captchaToken}`);
+      if (!expected || expected !== String(captchaAnswer).trim()) {
+        return NextResponse.json({ error: 'Invalid CAPTCHA answer' }, { status: 400 });
+      }
+      await redis.del(`captcha:${captchaToken}`);
+    }
+
     const sql = getDb();
     const [user] = await sql`
       SELECT id, name, email, password_hash, account_status, email_verified
       FROM users
-      WHERE email = ${email.toLowerCase()}
+      WHERE email = ${email.trim().toLowerCase()}
         AND (deleted_at IS NULL OR deleted_at > NOW())
     `;
 
@@ -151,135 +123,52 @@ export async function POST(req: NextRequest) {
       await redis.incr(rateLimitKey);
       await redis.expire(rateLimitKey, LOGIN_CONFIG.blockMinutes * 60);
       await recordFailedLogin(email, ipAddress);
-      await logSecurityEvent({
-        actionType: 'failed_login',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 401,
-        ipAddress,
-        userAgent,
-        details: { email, reason: 'User not found' }
-      });
-      return NextResponse.json(
-        { error: 'Invalid email or password' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
 
     if (user.account_status === 'frozen' || user.account_status === 'banned') {
-      await logSecurityEvent({
-        actionType: 'blocked_account',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 403,
-        ipAddress,
-        userAgent,
-        userId: user.id,
-        details: { status: user.account_status }
-      });
       return NextResponse.json(
         { error: `Account ${user.account_status}. Please contact support.` },
         { status: 403 }
       );
     }
 
-    // ============================================================
-    // FIX: Check if this is a Google-only account (no password_hash)
-    // ============================================================
     if (!user.password_hash) {
-      await logSecurityEvent({
-        actionType: 'failed_login',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 400,
-        ipAddress,
-        userAgent,
-        userId: user.id,
-        details: { 
-          email: user.email, 
-          reason: 'Google-only account - no password set' 
-        }
-      });
       return NextResponse.json(
-        { 
+        {
           error: 'This account uses Google sign-in. Please click "Continue with Google" instead.',
-          useGoogle: true 
+          useGoogle: true,
         },
         { status: 400 }
       );
     }
 
     const passwordValid = await bcrypt.compare(password, user.password_hash);
-
     if (!passwordValid) {
       await redis.incr(rateLimitKey);
       await redis.expire(rateLimitKey, LOGIN_CONFIG.blockMinutes * 60);
       await recordFailedLogin(email, ipAddress);
-      await logSecurityEvent({
-        actionType: 'failed_login',
-        endpoint: '/api/auth/login',
-        requestMethod: 'POST',
-        responseStatus: 401,
-        ipAddress,
-        userAgent,
-        userId: user.id,
-        details: { email, reason: 'Invalid password' }
-      });
-      return NextResponse.json(
-        { error: 'Invalid email or password' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
 
     if (!user.email_verified) {
       try {
-        const token = await createEmailVerification(user.id, user.email);
+        const token = await createEmailVerification(user.id);
         await sendVerificationEmail(user.email, user.name, token);
-
-        await logSecurityEvent({
-          actionType: 'verification_resent',
-          endpoint: '/api/auth/login',
-          requestMethod: 'POST',
-          responseStatus: 403,
-          ipAddress,
-          userAgent,
-          userId: user.id,
-          details: { email: user.email }
-        });
-
-        return NextResponse.json(
-          {
-            error: 'Please verify your email before logging in. A new verification email has been sent.',
-            needsVerification: true,
-            email: user.email
-          },
-          { status: 403 }
-        );
       } catch (emailError) {
         console.error('Failed to send verification email:', emailError);
-        await logSecurityEvent({
-          actionType: 'verification_failed',
-          endpoint: '/api/auth/login',
-          requestMethod: 'POST',
-          responseStatus: 500,
-          ipAddress,
-          userAgent,
-          userId: user.id,
-          details: { error: 'Email sending failed' }
-        });
-        return NextResponse.json(
-          {
-            error: 'Please verify your email before logging in. We could not send a verification email at this time. Please contact support.',
-            needsVerification: true,
-            email: user.email
-          },
-          { status: 403 }
-        );
       }
+      return NextResponse.json(
+        {
+          error: 'Please verify your email before logging in. A new verification email has been sent.',
+          needsVerification: true,
+          email: user.email,
+        },
+        { status: 403 }
+      );
     }
 
     await redis.del(rateLimitKey);
-
     await logSecurityEvent({
       actionType: 'successful_login',
       endpoint: '/api/auth/login',
@@ -288,57 +177,23 @@ export async function POST(req: NextRequest) {
       ipAddress,
       userAgent,
       userId: user.id,
-      details: {
-        email: user.email,
-        duration: Date.now() - startTime
-      }
+      details: { email: user.email, duration: Date.now() - startTime },
     });
 
     const token = jwt.sign(
-      {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: 'customer'
-      },
+      { id: user.id, email: user.email, name: user.name, role: 'customer' },
       process.env.JWT_SECRET!,
       { expiresIn: '7d' }
     );
 
     const response = NextResponse.json({
       success: true,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email
-      }
+      user: { id: user.id, name: user.name, email: user.email },
     });
-
-    response.cookies.set('user_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 60 * 60 * 24 * 7,
-      path: '/',
-      domain: process.env.NODE_ENV === 'production' ? 'spectrumcosmo.vercel.app' : undefined,
-    });
-
+    setUserSessionCookie(response, token);
     return response;
-
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-    console.error('Login error:', errorMessage);
-
-    await logSecurityEvent({
-      actionType: 'login_error',
-      endpoint: '/api/auth/login',
-      requestMethod: 'POST',
-      responseStatus: 500,
-      ipAddress,
-      userAgent,
-      details: { error: errorMessage }
-    });
-
+    console.error('Login error:', err);
     return NextResponse.json(
       { error: 'An unexpected error occurred. Please try again.' },
       { status: 500 }
@@ -346,7 +201,7 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   const num1 = Math.floor(Math.random() * 10) + 1;
   const num2 = Math.floor(Math.random() * 10) + 1;
   const answer = String(num1 + num2);
@@ -357,6 +212,6 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     captchaToken: token,
-    challenge: `What is ${num1} + ${num2}?`
+    challenge: `What is ${num1} + ${num2}?`,
   });
 }
