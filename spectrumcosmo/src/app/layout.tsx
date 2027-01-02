@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Suspense } from 'react';
+import { Instrument_Sans } from 'next/font/google';
 import { Toaster } from 'react-hot-toast';
 import './globals.css';
 
@@ -18,6 +19,13 @@ import AppModeWrapper from '@/components/storefront/AppModeWrapper';
 import PWAInstallPrompt from '@/components/storefront/PWAInstallPrompt';
 import NativeStatusBar from '@/components/storefront/NativeStatusBar';
 import LayoutWrapper from '@/components/LayoutWrapper';
+
+const instrumentSans = Instrument_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-instrument-sans',
+  display: 'swap',
+});
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -138,16 +146,22 @@ export const metadata: Metadata = {
 };
 
 const fontVariablesStyle = {
-  '--font-inter': 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-  '--font-anton': 'var(--font-inter)',
-  '--font-kanit': 'var(--font-inter)',
-  '--font-bangers': 'var(--font-inter)',
-  '--font-black-han-sans': 'var(--font-inter)',
+  '--font-instrument-sans': instrumentSans.style.fontFamily,
+  '--font-inter': 'var(--font-instrument-sans)',
+  '--font-anton': 'var(--font-instrument-sans)',
+  '--font-kanit': 'var(--font-instrument-sans)',
+  '--font-bangers': 'var(--font-instrument-sans)',
+  '--font-black-han-sans': 'var(--font-instrument-sans)',
 } as React.CSSProperties;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning style={fontVariablesStyle}>
+    <html
+      lang="en"
+      className={instrumentSans.variable}
+      suppressHydrationWarning
+      style={fontVariablesStyle}
+    >
       <head>
         <link
           rel="mask-icon"
