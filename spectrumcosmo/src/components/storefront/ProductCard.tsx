@@ -13,59 +13,80 @@ import toast from 'react-hot-toast';
 import { useRouter } from 'next/navigation';
 
 export interface ProductCardProduct {
-  id: string;
-  name: string;
-  price: number;
-  compare_price?: number | null;
+  id: string | number;
+  name?: string | null;
+  price: number | string;
+  compare_price?: number | string | null;
   image_url?: string | null;
-  status?: string;
-  stock_quantity?: number;
+  status?: string | null;
+  stock_quantity?: number | string | null;
   category_name?: string | null;
   category?: string | null;
   description?: string | null;
-  avg_rating?: number;
-  review_count?: number;
+  avg_rating?: number | string | null;
+  review_count?: number | string | null;
 }
 
 interface ProductCardProps {
   product: ProductCardProduct;
 }
 
+const FALLBACK_IMAGE =
+  'https://images.unsplash.com/photo-1576566588028-4147f3842f27?w=600';
+
 export default function ProductCard({ product }: ProductCardProps) {
-  if (!product || !product.id) return null;
+  if (!product || product.id === undefined || product.id === null || product.id === '') {
+    return null;
+  }
   return <ProductCardInner product={product} />;
 }
 
 function ProductCardInner({ product }: ProductCardProps) {
   const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
   const router = useRouter();
-  const priceMwk = Number(product.price ?? 0);
+  const productId = String(product.id);
+
+  const rawPrice = Number(product.price);
+  const priceMwk = Number.isFinite(rawPrice) ? rawPrice : 0;
+
+  const rawCompare =
+    product.compare_price !== null && product.compare_price !== undefined
+      ? Number(product.compare_price)
+      : NaN;
+  const comparePriceMwk = Number.isFinite(rawCompare) ? rawCompare : null;
+
+  const rawStock =
+    product.stock_quantity !== null && product.stock_quantity !== undefined
+      ? Number(product.stock_quantity)
+      : 0;
+  const stockQuantity = Number.isFinite(rawStock) ? rawStock : 0;
+
   const { addItem } = useCart();
   const { isInWishlist, toggleWishlist, loading: wishlistLoading } = useWishlist();
   const [localLoading, setLocalLoading] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [imgSrc, setImgSrc] = useState(product.image_url || FALLBACK_IMAGE);
 
-  const avgRating = Number(product.avg_rating ?? 0);
-  const reviewCount = Number(product.review_count ?? 0);
+  const avgRating = Number.isFinite(Number(product.avg_rating))
+    ? Number(product.avg_rating)
+    : 0;
+  const reviewCount = Number.isFinite(Number(product.review_count))
+    ? Number(product.review_count)
+    : 0;
 
-  const isWishlisted = isInWishlist(product.id);
+  const isWishlisted = isInWishlist(productId);
   const loading = wishlistLoading || localLoading;
 
-  const isOutOfStock =
-    product.status === 'out_of_stock' || (product.stock_quantity ?? 0) === 0;
+  const isOutOfStock = product.status === 'out_of_stock' || stockQuantity <= 0;
   const isComingSoon = product.status === 'coming_soon';
-  const hasDiscount =
-    typeof product.compare_price === 'number' && product.compare_price > product.price;
+  const hasDiscount = comparePriceMwk !== null && comparePriceMwk > priceMwk && priceMwk > 0;
 
   const discountPercent =
-    hasDiscount && product.compare_price
-      ? Math.round(((product.compare_price - product.price) / product.compare_price) * 100)
+    hasDiscount && comparePriceMwk
+      ? Math.round(((comparePriceMwk - priceMwk) / comparePriceMwk) * 100)
       : 0;
 
-  const productName = product.name || 'Product';
-  const productImage =
-    product.image_url ||
-    'https://images.unsplash.com/photo-1576566588028-4147f3842f27?w=600';
+  const productName = (product.name || '').trim() || 'Product';
 
   const handleProductClick = () => {
     const categoryToSave = product.category_name || product.category;
@@ -80,25 +101,28 @@ function ProductCardInner({ product }: ProductCardProps) {
 
     let loggedIn = false;
     try {
-      const userRes = await fetch(`${API_BASE}/api/auth/me`, { cache: 'no-store' });
+      const userRes = await fetch(`${API_BASE}/api/auth/me`, {
+        cache: 'no-store',
+        credentials: 'include',
+      });
       const me = userRes.ok ? await userRes.json() : null;
-      loggedIn = !!me?.user;
+      loggedIn = Boolean(me?.user);
     } catch {
       toast.error('Could not check your login. Please try again.');
       return;
     }
 
     if (!loggedIn) {
-      toast.error('Please login to add items to wishlist');
+      toast.error('Please sign in to add items to your wishlist');
       setTimeout(() => {
-        window.location.href = '/login';
-      }, 1500);
+        window.location.href = `/auth?redirect=${encodeURIComponent(`/product?id=${productId}`)}`;
+      }, 1200);
       return;
     }
 
     setLocalLoading(true);
     try {
-      await toggleWishlist(product.id);
+      await toggleWishlist(productId);
     } catch {
       toast.error('Something went wrong');
     } finally {
@@ -110,11 +134,11 @@ function ProductCardInner({ product }: ProductCardProps) {
     e.preventDefault();
     e.stopPropagation();
     addItem({
-      id: String(product.id),
-      productId: String(product.id),
+      id: productId,
+      productId,
       name: productName,
-      image_url: productImage,
-      imageUrl: productImage,
+      image_url: imgSrc,
+      imageUrl: imgSrc,
       priceMwk,
     });
     toast.success('Added to cart');
@@ -124,11 +148,11 @@ function ProductCardInner({ product }: ProductCardProps) {
     e.preventDefault();
     e.stopPropagation();
     addItem({
-      id: String(product.id),
-      productId: String(product.id),
+      id: productId,
+      productId,
       name: productName,
-      image_url: productImage,
-      imageUrl: productImage,
+      image_url: imgSrc,
+      imageUrl: imgSrc,
       priceMwk,
     });
     router.push('/checkout');
@@ -136,9 +160,8 @@ function ProductCardInner({ product }: ProductCardProps) {
 
   const getStatusBadge = () => {
     const status = product.status || 'in_stock';
-    const stock = product.stock_quantity ?? 0;
 
-    if (status === 'out_of_stock' || stock === 0) {
+    if (status === 'out_of_stock' || stockQuantity <= 0) {
       return { text: 'Out of Stock', color: 'bg-red-500 text-white', icon: Ban };
     }
     if (status === 'coming_soon') {
@@ -156,7 +179,7 @@ function ProductCardInner({ product }: ProductCardProps) {
   return (
     <div className="group relative bg-[var(--background-card)] rounded-2xl border border-[var(--border)] overflow-hidden transition-all duration-300 hover:border-[var(--primary)]/40 hover:shadow-lg hover:-translate-y-1">
       <div className="relative aspect-[3/4] overflow-hidden bg-[var(--background-secondary)]">
-        <Link href={`/product?id=${product.id}`} onClick={handleProductClick}>
+        <Link href={`/product?id=${encodeURIComponent(productId)}`} onClick={handleProductClick}>
           <div
             className={`absolute inset-0 bg-[var(--background-secondary)] transition-opacity duration-300 ${
               imageLoaded ? 'opacity-0' : 'opacity-100'
@@ -165,13 +188,19 @@ function ProductCardInner({ product }: ProductCardProps) {
             <div className="w-full h-full animate-pulse" />
           </div>
           <Image
-            src={productImage}
+            src={imgSrc}
             alt={productName}
             fill
             className={`object-cover transition-transform duration-500 group-hover:scale-105 ${
               imageLoaded ? 'opacity-100' : 'opacity-0'
             }`}
             onLoad={() => setImageLoaded(true)}
+            onError={() => {
+              if (imgSrc !== FALLBACK_IMAGE) {
+                setImgSrc(FALLBACK_IMAGE);
+              }
+              setImageLoaded(true);
+            }}
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
           />
         </Link>
@@ -194,6 +223,7 @@ function ProductCardInner({ product }: ProductCardProps) {
         )}
 
         <button
+          type="button"
           onClick={handleToggleWishlist}
           disabled={loading}
           className="absolute top-3 right-3 z-20 bg-[var(--background-card)]/90 backdrop-blur-sm rounded-full p-2 hover:scale-110 transition-all disabled:opacity-50 min-h-[36px] min-w-[36px] flex items-center justify-center"
@@ -211,7 +241,7 @@ function ProductCardInner({ product }: ProductCardProps) {
       </div>
 
       <div className="p-3 sm:p-4">
-        <Link href={`/product?id=${product.id}`} onClick={handleProductClick}>
+        <Link href={`/product?id=${encodeURIComponent(productId)}`} onClick={handleProductClick}>
           <h3 className="font-kanit font-semibold text-[var(--foreground)] text-sm sm:text-[15px] line-clamp-2 leading-snug hover:text-[var(--primary)] transition-colors">
             {productName}
           </h3>
@@ -228,26 +258,24 @@ function ProductCardInner({ product }: ProductCardProps) {
           <span className="text-lg sm:text-xl font-anton font-bold text-[var(--foreground)]">
             <CurrencyPrice amountUsd={priceMwk} />
           </span>
-          {hasDiscount && product.compare_price && (
+          {hasDiscount && comparePriceMwk !== null && (
             <span className="text-sm text-[var(--foreground-muted)] line-through">
-              <CurrencyPrice amountUsd={Number(product.compare_price)} />
+              <CurrencyPrice amountUsd={comparePriceMwk} />
             </span>
           )}
         </div>
 
-        {!isOutOfStock &&
-          !isComingSoon &&
-          (product.stock_quantity ?? 0) > 0 &&
-          (product.stock_quantity ?? 0) <= 5 && (
-            <p className="text-xs font-kanit text-[var(--primary)] mt-1">
-              Only {product.stock_quantity} left
-            </p>
-          )}
+        {!isOutOfStock && !isComingSoon && stockQuantity > 0 && stockQuantity <= 5 && (
+          <p className="text-xs font-kanit text-[var(--primary)] mt-1">
+            Only {stockQuantity} left
+          </p>
+        )}
 
         <div className="mt-3 sm:mt-4">
           {!isOutOfStock && !isComingSoon ? (
             <div className="flex gap-2">
               <button
+                type="button"
                 onClick={handleAddToCart}
                 className="flex-1 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white py-2.5 rounded-xl text-sm font-anton font-semibold transition-all flex items-center justify-center gap-2 min-h-[44px]"
               >
@@ -255,6 +283,7 @@ function ProductCardInner({ product }: ProductCardProps) {
                 <span>Add to Cart</span>
               </button>
               <button
+                type="button"
                 onClick={handleBuyNow}
                 className="px-3 border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)] hover:text-white rounded-xl text-sm font-anton font-semibold transition-all min-h-[44px]"
               >
@@ -262,12 +291,20 @@ function ProductCardInner({ product }: ProductCardProps) {
               </button>
             </div>
           ) : isComingSoon ? (
-            <button className="w-full bg-[var(--background-secondary)] text-[var(--foreground-muted)] py-2.5 rounded-xl text-sm font-kanit font-medium cursor-not-allowed flex items-center justify-center gap-2 min-h-[44px]">
+            <button
+              type="button"
+              disabled
+              className="w-full bg-[var(--background-secondary)] text-[var(--foreground-muted)] py-2.5 rounded-xl text-sm font-kanit font-medium cursor-not-allowed flex items-center justify-center gap-2 min-h-[44px]"
+            >
               <Clock size={16} />
               Coming Soon
             </button>
           ) : (
-            <button className="w-full bg-[var(--background-secondary)] text-[var(--foreground-muted)] py-2.5 rounded-xl text-sm font-kanit font-medium cursor-not-allowed flex items-center justify-center gap-2 min-h-[44px]">
+            <button
+              type="button"
+              disabled
+              className="w-full bg-[var(--background-secondary)] text-[var(--foreground-muted)] py-2.5 rounded-xl text-sm font-kanit font-medium cursor-not-allowed flex items-center justify-center gap-2 min-h-[44px]"
+            >
               <Ban size={16} />
               Out of Stock
             </button>
