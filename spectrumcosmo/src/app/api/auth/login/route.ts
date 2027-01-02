@@ -21,26 +21,74 @@ interface LoginRequest {
   captchaAnswer?: string;
 }
 
+interface LoginUserRow {
+  id: string;
+  name: string;
+  email: string;
+  password_hash: string | null;
+  account_status: string | null;
+  email_verified: boolean | null;
+}
+
 const LOGIN_CONFIG = {
   maxAttempts: 5,
   blockSeconds: 15 * 60,
 };
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT || 587),
-  secure: false,
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
-  },
-});
+function getMailer() {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return null;
+  }
+  const port = Number(process.env.SMTP_PORT || 587);
+  return nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port,
+    secure: port === 465,
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+}
+
+function classifyError(err: unknown): { code: string; message: string } {
+  const anyErr = err as { code?: string; cause?: { code?: string }; message?: string };
+  const pgCode = anyErr?.code || anyErr?.cause?.code;
+
+  if (pgCode === '42703') {
+    return {
+      code: 'DB_COLUMN_MISMATCH',
+      message: 'Database schema column mismatch during sign-in.',
+    };
+  }
+  if (pgCode === '42P01') {
+    return {
+      code: 'DB_TABLE_MISSING',
+      message: 'Required authentication table is missing in Postgres.',
+    };
+  }
+  if (pgCode === '28P01' || pgCode === 'ECONNREFUSED' || pgCode === 'ENOTFOUND') {
+    return {
+      code: 'DB_CONNECTION_ERROR',
+      message: 'Unable to connect to the authentication database.',
+    };
+  }
+  return {
+    code: 'LOGIN_INTERNAL_ERROR',
+    message: 'An unexpected error occurred. Please try again.',
+  };
+}
 
 async function sendVerificationEmail(email: string, name: string, token: string) {
+  const mailer = getMailer();
+  if (!mailer) {
+    console.warn('SMTP config missing; skipping verification email for', email);
+    return;
+  }
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.com';
   const verificationUrl = `${appUrl}/api/auth/verify-email?token=${token}`;
 
-  await transporter.sendMail({
+  await mailer.sendMail({
     from: `"SpectrumCosmo" <${process.env.SMTP_USER}>`,
     to: email,
     subject: 'Verify your email address - SpectrumCosmo',
@@ -80,17 +128,24 @@ export async function POST(req: NextRequest) {
     req.headers.get('x-real-ip') ||
     'unknown';
   const userAgent = req.headers.get('user-agent') || 'unknown';
+  let stage = 'init';
 
   try {
+    stage = 'env_check';
     if (!process.env.JWT_SECRET) {
       console.error('Missing JWT_SECRET');
-      return NextResponse.json({ error: 'Server auth configuration error' }, { status: 500 });
+      return NextResponse.json(
+        { error: 'Server auth configuration error', code: 'MISSING_JWT_SECRET', stage },
+        { status: 500 }
+      );
     }
 
+    stage = 'ip_block_check';
     if (await isIPBlocked(ipAddress)) {
       return NextResponse.json({ error: 'Access denied. Please contact support.' }, { status: 403 });
     }
 
+    stage = 'parse_body';
     const body = (await req.json().catch(() => null)) as LoginRequest | null;
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body?.password === 'string' ? body.password : '';
@@ -101,6 +156,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Email and password are required' }, { status: 400 });
     }
 
+    stage = 'rate_limit_check';
     const { attempts, retryAfterSeconds } = await getRateLimitAttempts('login', ipAddress);
 
     if (attempts >= LOGIN_CONFIG.maxAttempts) {
@@ -111,6 +167,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    stage = 'captcha_check';
     if (attempts >= 3) {
       if (!captchaToken || !captchaAnswer) {
         return NextResponse.json({ requiresCaptcha: true }, { status: 428 });
@@ -121,13 +178,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    stage = 'user_query';
     const sql = getDb();
-    const [user] = await sql`
+    const rows = (await sql`
       SELECT id, name, email, password_hash, account_status, email_verified
       FROM users
       WHERE email = ${email}
         AND (deleted_at IS NULL OR deleted_at > NOW())
-    `;
+    `) as LoginUserRow[];
+    const user = rows[0];
 
     if (!user) {
       await incrementRateLimit('login', ipAddress, LOGIN_CONFIG.blockSeconds);
@@ -152,6 +211,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    stage = 'password_verify';
     const passwordValid = await bcrypt.compare(password, user.password_hash);
     if (!passwordValid) {
       await incrementRateLimit('login', ipAddress, LOGIN_CONFIG.blockSeconds);
@@ -159,6 +219,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 });
     }
 
+    stage = 'verification_check';
     if (!user.email_verified) {
       try {
         const token = await createEmailVerification(user.id);
@@ -176,6 +237,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    stage = 'session_issue';
     await clearRateLimit('login', ipAddress);
     await logSecurityEvent({
       actionType: 'successful_login',
@@ -201,15 +263,36 @@ export async function POST(req: NextRequest) {
     setUserSessionCookie(response, token);
     return response;
   } catch (err) {
-    console.error('Login error:', err);
+    const anyErr = err as { code?: string; cause?: { code?: string }; message?: string };
+    const mapped = classifyError(err);
+    console.error('Login error:', {
+      stage,
+      code: anyErr?.code || anyErr?.cause?.code,
+      message: anyErr?.message,
+    });
     return NextResponse.json(
-      { error: 'An unexpected error occurred. Please try again.' },
+      {
+        error: mapped.message,
+        code: mapped.code,
+        stage,
+        ...(process.env.NODE_ENV !== 'production' ? { detail: anyErr?.message } : {}),
+      },
       { status: 500 }
     );
   }
 }
 
 export async function GET() {
-  const challenge = await issueCaptchaChallenge();
-  return NextResponse.json(challenge);
+  try {
+    const challenge = await issueCaptchaChallenge();
+    return NextResponse.json(challenge);
+  } catch (err) {
+    const anyErr = err as { code?: string; message?: string };
+    const mapped = classifyError(err);
+    console.error('Login CAPTCHA GET error:', { code: anyErr?.code, message: anyErr?.message });
+    return NextResponse.json(
+      { error: mapped.message, code: mapped.code, stage: 'captcha_issue' },
+      { status: 500 }
+    );
+  }
 }
