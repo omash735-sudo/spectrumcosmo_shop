@@ -1,6 +1,6 @@
-'use client';
+ 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import ProductCard from '@/components/storefront/ProductCard';
@@ -24,6 +24,8 @@ interface CategoryOption {
   name: string;
 }
 
+const SEARCH_URL_DEBOUNCE_MS = 275;
+
 function ProductsCatalogContent() {
   const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
   const router = useRouter();
@@ -40,14 +42,26 @@ function ProductsCatalogContent() {
   const [searchTerm, setSearchTerm] = useState(initialQuery);
   const [sortBy, setSortBy] = useState(initialSort);
 
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     setSelectedCategory(searchParams.get('category') || 'all');
     setSearchTerm(searchParams.get('q') || '');
     setSortBy(searchParams.get('sort') || 'featured');
   }, [searchParams]);
 
+  const clearPendingSearchSync = useCallback(() => {
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearPendingSearchSync, [clearPendingSearchSync]);
+
   const syncUrl = useCallback(
     (nextCategory: string, nextQuery: string, nextSort: string) => {
+      clearPendingSearchSync();
       const params = new URLSearchParams();
       if (nextCategory && nextCategory !== 'all') params.set('category', nextCategory);
       if (nextQuery.trim()) params.set('q', nextQuery.trim());
@@ -58,7 +72,17 @@ function ProductsCatalogContent() {
         scroll: false,
       });
     },
-    [router]
+    [clearPendingSearchSync, router]
+  );
+
+  const scheduleSearchUrlSync = useCallback(
+    (nextCategory: string, nextQuery: string, nextSort: string) => {
+      clearPendingSearchSync();
+      searchDebounceRef.current = setTimeout(() => {
+        syncUrl(nextCategory, nextQuery, nextSort);
+      }, SEARCH_URL_DEBOUNCE_MS);
+    },
+    [clearPendingSearchSync, syncUrl]
   );
 
   useEffect(() => {
@@ -114,10 +138,13 @@ function ProductsCatalogContent() {
     if (sortBy === 'price-desc') {
       return [...list].sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
     }
-    return [...list].sort((a, b) => Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured)));
+    return [...list].sort(
+      (a, b) => Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured))
+    );
   }, [products, selectedCategory, searchTerm, sortBy]);
 
   const handleClearFilters = () => {
+    clearPendingSearchSync();
     setSelectedCategory('all');
     setSearchTerm('');
     setSortBy('featured');
@@ -128,7 +155,7 @@ function ProductsCatalogContent() {
     selectedCategory !== 'all' || Boolean(searchTerm.trim()) || sortBy !== 'featured';
 
   return (
-    <div className="min-h-screen bg-[var(--background)] py-8 sm:py-10 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen bg-[var(--background)] py-6 sm:py-10 px-3 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto space-y-6">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
           <div>
@@ -136,7 +163,7 @@ function ProductsCatalogContent() {
               Storefront Catalog
             </h1>
             <p className="text-sm text-[var(--foreground-muted)] mt-1">
-              Select any item to pick variants and add to your cart.
+              Blantyre &amp; Lilongwe anime drops — pick a variant or add straight to your cart.
             </p>
           </div>
 
@@ -152,7 +179,7 @@ function ProductsCatalogContent() {
                 onChange={(e) => {
                   const value = e.target.value;
                   setSearchTerm(value);
-                  syncUrl(selectedCategory, value, sortBy);
+                  scheduleSearchUrlSync(selectedCategory, value, sortBy);
                 }}
                 placeholder="Search products..."
                 className="w-full pl-9 pr-4 py-2 rounded-xl border border-[var(--border)] bg-[var(--background-card)] text-sm text-[var(--foreground)]"
@@ -223,8 +250,8 @@ function ProductsCatalogContent() {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-            {Array.from({ length: 8 }).map((_, idx) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
+            {Array.from({ length: 10 }).map((_, idx) => (
               <div
                 key={idx}
                 className="h-72 rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] animate-pulse"
@@ -245,7 +272,7 @@ function ProductsCatalogContent() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
             {filteredProducts.map((product) => (
               <ProductCard key={product.id} product={product as any} />
             ))}
