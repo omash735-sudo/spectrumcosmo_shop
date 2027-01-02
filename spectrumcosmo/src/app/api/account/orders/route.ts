@@ -3,15 +3,32 @@ import { getDb } from '@/lib/db';
 import { getVerifiedUser } from '@/lib/auth';
 import { sendMail } from '@/lib/mailer';
 
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
+
+async function requireAuthUser(req: NextRequest) {
+  const { user, error } = await getVerifiedUser(req);
+  if (error || !user?.id) {
+    return {
+      user: null,
+      error: error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+    };
+  }
+  return {
+    user: {
+      id: String(user.id),
+      email: (user.email ?? '').toLowerCase(),
+    },
+    error: null,
+  };
+}
 
 export async function GET(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  const { user, error } = await requireAuthUser(req);
+  if (error || !user) return error!;
 
   try {
     const sql = getDb();
-    
+
     const orders = await sql`
       SELECT 
         id, 
@@ -48,11 +65,11 @@ export async function GET(req: NextRequest) {
         expires_at,
         invoice_number
       FROM orders
-      WHERE user_id = ${user.id} 
-         OR customer_email = ${user.email}
+      WHERE user_id = ${user.id}::uuid 
+         OR LOWER(customer_email) = ${user.email}
       ORDER BY created_at DESC
     `;
-    
+
     const ordersWithItems = await Promise.all(
       orders.map(async (order: any) => {
         const items = await sql`
@@ -84,30 +101,25 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(ordersWithItems);
   } catch (err: any) {
     console.error('GET orders error:', err);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to load orders' }, { status: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  console.log('=== PATCH REQUEST RECEIVED ===');
-  console.log('Method:', req.method);
-  console.log('URL:', req.url);
-
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  const { user, error } = await requireAuthUser(req);
+  if (error || !user) return error!;
 
   const url = new URL(req.url);
   const id = url.searchParams.get('id');
   const action = url.searchParams.get('action');
-
-  console.log('Query params:', { id, action });
 
   if (id && action === 'cancel') {
     try {
       const sql = getDb();
       const [order] = await sql`
         SELECT status, order_number FROM orders 
-        WHERE id = ${id}::uuid AND (user_id = ${user.id} OR customer_email = ${user.email})
+        WHERE id = ${id}::uuid
+          AND (user_id = ${user.id}::uuid OR LOWER(customer_email) = ${user.email})
       `;
 
       if (!order) {
@@ -120,33 +132,29 @@ export async function PATCH(req: NextRequest) {
 
       await sql`
         UPDATE orders SET status = 'cancelled', updated_at = NOW()
-        WHERE id = ${id}::uuid AND (user_id = ${user.id} OR customer_email = ${user.email})
+        WHERE id = ${id}::uuid
+          AND (user_id = ${user.id}::uuid OR LOWER(customer_email) = ${user.email})
       `;
 
       return NextResponse.json({ success: true, message: 'Order cancelled successfully' });
     } catch (err: any) {
       console.error('Cancel error:', err);
-      return NextResponse.json({ error: err.message }, { status: 500 });
+      return NextResponse.json({ error: 'Failed to cancel order' }, { status: 500 });
     }
   }
 
-  console.log('Invalid PATCH request - missing cancel action');
-  return NextResponse.json({ 
-    error: 'Invalid request. Use POST for proof upload or PATCH with action=cancel for cancellation.' 
-  }, { status: 400 });
+  return NextResponse.json(
+    { error: 'Invalid request. Use POST for proof upload or PATCH with action=cancel for cancellation.' },
+    { status: 400 }
+  );
 }
 
 export async function POST(req: NextRequest) {
-  console.log('=== POST REQUEST RECEIVED ===');
-  console.log('Method:', req.method);
-  console.log('URL:', req.url);
-
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  const { user, error } = await requireAuthUser(req);
+  if (error || !user) return error!;
 
   try {
     const rawBody = await req.text();
-    console.log('Raw request body:', rawBody);
 
     let body;
     try {
@@ -156,49 +164,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
 
-    console.log('Parsed body:', JSON.stringify(body, null, 2));
-
     const { id, proofOfPaymentUrl, paymentNote, transactionReference } = body;
 
-    console.log('Extracted fields:', { id, proofOfPaymentUrl, paymentNote, transactionReference });
-
     if (!id) {
-      console.log('Missing order ID');
       return NextResponse.json({ error: 'Order ID is required' }, { status: 400 });
     }
 
     if (!proofOfPaymentUrl) {
-      console.log('Missing proof image URL');
       return NextResponse.json({ error: 'Proof image URL is required' }, { status: 400 });
     }
 
     const sql = getDb();
 
-    console.log('Checking order existence for ID:', id);
     const [existingOrder] = await sql`
       SELECT id, status, payment_status, customer_name, total_amount, customer_email, currency, mwk_amount, checkout_currency, checkout_amount
       FROM orders 
-      WHERE id = ${id}::uuid AND (user_id = ${user.id} OR customer_email = ${user.email})
+      WHERE id = ${id}::uuid
+        AND (user_id = ${user.id}::uuid OR LOWER(customer_email) = ${user.email})
     `;
 
     if (!existingOrder) {
-      console.log('Order not found for ID:', id);
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
 
-    console.log('Order found:', { 
-      id: existingOrder.id, 
-      status: existingOrder.status, 
-      payment_status: existingOrder.payment_status,
-      currency: existingOrder.currency,
-      total_amount: existingOrder.total_amount,
-      checkout_currency: existingOrder.checkout_currency,
-      checkout_amount: existingOrder.checkout_amount,
-      mwk_amount: existingOrder.mwk_amount
-    });
-
     if (existingOrder.status !== 'pending') {
-      console.log('Order status not pending:', existingOrder.status);
       return NextResponse.json({ error: 'Only pending orders can be updated' }, { status: 400 });
     }
 
@@ -206,7 +195,6 @@ export async function POST(req: NextRequest) {
       ? `Transaction Ref: ${transactionReference}\n${paymentNote || ''}`.trim()
       : paymentNote || '';
 
-    console.log('Updating order with proof...');
     const [updatedOrder] = await sql`
       UPDATE orders
       SET 
@@ -219,8 +207,6 @@ export async function POST(req: NextRequest) {
       RETURNING *
     `;
 
-    console.log('Order updated successfully:', updatedOrder ? 'Yes' : 'No');
-
     try {
       await sql`
         INSERT INTO payment_confirmations (
@@ -229,7 +215,6 @@ export async function POST(req: NextRequest) {
           ${id}::uuid, ${proofOfPaymentUrl}, ${transactionReference || null}, ${paymentNote || null}, 'pending', NOW()
         )
       `;
-      console.log('Payment confirmation record inserted.');
     } catch (pcErr) {
       console.error('Failed to insert into payment_confirmations:', pcErr);
     }
@@ -238,7 +223,7 @@ export async function POST(req: NextRequest) {
     if (adminEmail) {
       const displayCurrency = existingOrder.checkout_currency || existingOrder.currency || 'MWK';
       const displayAmount = existingOrder.checkout_amount || existingOrder.total_amount || 0;
-      
+
       await sendMail({
         to: adminEmail,
         subject: `Payment Proof Uploaded - Order ${id.slice(-8)}`,
@@ -247,7 +232,7 @@ Amount: ${displayCurrency} ${displayAmount}
 MWK Amount: MWK ${existingOrder.mwk_amount || existingOrder.total_amount || 0}
 Transaction Ref: ${transactionReference || 'N/A'}
 Proof: ${proofOfPaymentUrl}`,
-      }).catch(err => console.error('Admin email failed:', err));
+      }).catch((err) => console.error('Admin email failed:', err));
     }
 
     return NextResponse.json({
@@ -257,6 +242,6 @@ Proof: ${proofOfPaymentUrl}`,
     });
   } catch (err: any) {
     console.error('POST error details:', err);
-    return NextResponse.json({ error: err.message, stack: err.stack }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
