@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { getVerifiedUser } from '@/lib/auth';
 
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
 
 interface OrderTracking {
   order_id: string;
@@ -53,7 +53,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   const { id: orderId } = await params;
 
@@ -84,7 +87,7 @@ export async function GET(
         o.referral_code,
         o.delivery_method_id
       FROM orders o
-      WHERE o.id = ${orderId} AND o.user_id = ${user.id}
+      WHERE o.id = ${orderId} AND o.user_id = ${userId}::uuid
     `;
 
     const ordersArray = ordersResult as any[];
