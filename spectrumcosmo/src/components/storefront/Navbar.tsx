@@ -1,4 +1,4 @@
- 'use client';
+'use client';
 
 import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -26,6 +26,7 @@ import {
   Heart,
   ArrowRight,
   CalendarDays,
+  Sparkles,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTheme } from 'next-themes';
@@ -44,14 +45,15 @@ const categories = [
   { name: 'Anime Jerseys', href: '/products?category=Anime Jerseys' },
 ];
 
-const desktopLinks = [
-  { href: '/', label: 'Home' },
-  { href: '/products', label: 'Products', hasDropdown: true },
-  { href: '/account/tracking', label: 'Track Order' },
-  { href: '/events', label: 'Events' },
-  { href: '/reviews', label: 'Reviews' },
-  { href: '/about', label: 'About' },
-  { href: '/contact', label: 'Contact' },
+const navLinks = [
+  { href: '/', label: 'Home', icon: Home, hasDropdown: false },
+  { href: '/products', label: 'Products', icon: Package, hasDropdown: true },
+  { href: '/custom-orders', label: 'Custom Orders', icon: Sparkles, hasDropdown: false },
+  { href: '/account/tracking', label: 'Track Order', icon: Truck, hasDropdown: false },
+  { href: '/events', label: 'Events', icon: CalendarDays, hasDropdown: false },
+  { href: '/reviews', label: 'Reviews', icon: Star, hasDropdown: false },
+  { href: '/about', label: 'About', icon: Info, hasDropdown: false },
+  { href: '/contact', label: 'Contact', icon: HelpCircle, hasDropdown: false },
 ];
 
 interface BannerItem {
@@ -88,7 +90,6 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [bannerData, setBannerData] = useState<BannerData | null>(null);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [mounted, setMounted] = useState(false);
 
   const dropdownTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,23 +113,6 @@ export default function Navbar() {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (!user) {
-      setUnreadCount(0);
-      return;
-    }
-    let active = true;
-    fetch('/api/notifications/unread-count')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (active) setUnreadCount(data?.count || 0);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [user]);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 10);
@@ -181,10 +165,12 @@ export default function Navbar() {
     } catch (error) {
       console.error('Logout error:', error);
     }
-    // Preserve guest cart and checkout draft keys
     sessionStorage.clear();
     window.location.replace('/');
   };
+
+  const isRouteActive = (href: string) =>
+    pathname === href || (href !== '/' && pathname?.startsWith(`${href}/`));
 
   return (
     <>
@@ -200,7 +186,7 @@ export default function Navbar() {
 
       <header
         className={clsx(
-          'sticky top-0 z-50 transition-shadow duration-200',
+          'sticky top-0 z-50 font-sans transition-shadow duration-200',
           scrolled
             ? 'bg-[var(--background-card)] shadow-md'
             : 'bg-[var(--background-card)] border-b border-[var(--border)]'
@@ -238,7 +224,7 @@ export default function Navbar() {
 
         {/* DESKTOP */}
         <div className="hidden lg:block max-w-7xl mx-auto px-6 py-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4">
             <Link href="/" className="flex items-center gap-2.5 h-11 flex-shrink-0">
               <img
                 src={logoSvgSrc}
@@ -254,10 +240,8 @@ export default function Navbar() {
             </Link>
 
             <nav className="flex items-center gap-1">
-              {desktopLinks.map((link) => {
-                const isActive =
-                  pathname === link.href ||
-                  (link.href !== '/' && pathname?.startsWith(link.href));
+              {navLinks.map((link) => {
+                const active = isRouteActive(link.href);
 
                 return (
                   <div
@@ -269,8 +253,8 @@ export default function Navbar() {
                     <Link
                       href={link.href}
                       className={clsx(
-                        'px-4 py-2 text-sm font-medium rounded-full transition-colors flex items-center gap-1',
-                        isActive
+                        'px-3.5 py-2 text-sm font-medium rounded-full transition-colors flex items-center gap-1 whitespace-nowrap',
+                        active
                           ? 'bg-[var(--primary)] text-white'
                           : 'text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)] hover:text-[var(--primary)]'
                       )}
@@ -321,9 +305,9 @@ export default function Navbar() {
               })}
             </nav>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-shrink-0">
               <CurrencySelector />
-              {isLoggedIn && unreadCount > 0 && <NotificationBell />}
+              {isLoggedIn && <NotificationBell />}
 
               <button
                 type="button"
@@ -362,16 +346,16 @@ export default function Navbar() {
               </span>
             </Link>
 
-            <nav className="flex items-center gap-1">
-              {desktopLinks.slice(0, 4).map((link) => {
-                const isActive = pathname === link.href || pathname?.startsWith(link.href);
+            <nav className="flex items-center gap-1 overflow-x-auto">
+              {navLinks.slice(0, 5).map((link) => {
+                const active = isRouteActive(link.href);
                 return (
                   <Link
                     key={link.href}
                     href={link.href}
                     className={clsx(
                       'px-3 py-1.5 text-xs font-medium rounded-full whitespace-nowrap',
-                      isActive
+                      active
                         ? 'bg-[var(--primary)] text-white'
                         : 'text-[var(--foreground-muted)] hover:bg-[var(--background-secondary)]'
                     )}
@@ -383,7 +367,8 @@ export default function Navbar() {
             </nav>
 
             <div className="flex items-center gap-1 flex-shrink-0">
-              {isLoggedIn && unreadCount > 0 && <NotificationBell />}
+              <CurrencySelector />
+              {isLoggedIn && <NotificationBell />}
               <button
                 type="button"
                 onClick={openCart}
@@ -428,7 +413,7 @@ export default function Navbar() {
           </Link>
 
           <div className="flex items-center gap-1">
-            {isLoggedIn && unreadCount > 0 && <NotificationBell />}
+            {isLoggedIn && <NotificationBell />}
             <UserMenu />
             <button
               type="button"
@@ -452,7 +437,7 @@ export default function Navbar() {
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[9999] bg-black/50 md:hidden"
+            className="fixed inset-0 z-[9999] bg-black/50 md:hidden font-sans"
             onClick={() => setMobileMenuOpen(false)}
           >
             <div
@@ -514,27 +499,25 @@ export default function Navbar() {
               </div>
 
               <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-                <Link href="/" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <Home size={18} /> Home
-                </Link>
-                <Link href="/products" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <Package size={18} /> Products
-                </Link>
-                <Link href="/account/tracking" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <Truck size={18} /> Track Order
-                </Link>
-                <Link href="/events" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <CalendarDays size={18} /> Events
-                </Link>
-                <Link href="/reviews" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <Star size={18} /> Reviews
-                </Link>
-                <Link href="/about" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <Info size={18} /> About
-                </Link>
-                <Link href="/contact" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-[var(--background-secondary)] min-h-[44px]">
-                  <HelpCircle size={18} /> Contact
-                </Link>
+                {navLinks.map((link) => {
+                  const Icon = link.icon;
+                  const active = isRouteActive(link.href);
+                  return (
+                    <Link
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={clsx(
+                        'flex items-center gap-3 px-3 py-2.5 rounded-xl min-h-[44px] text-sm font-medium',
+                        active
+                          ? 'bg-[var(--primary)] text-white'
+                          : 'hover:bg-[var(--background-secondary)] text-[var(--foreground)]'
+                      )}
+                    >
+                      <Icon size={18} /> {link.label}
+                    </Link>
+                  );
+                })}
               </div>
 
               {isLoggedIn && (
