@@ -155,19 +155,16 @@ export default function PaymentContent() {
 
   const [fallbackHandoff] = useState<PendingPaymentHandoff>(() => readPendingPaymentFallback());
 
-  const orderId = (searchParams.get('orderId') || fallbackHandoff.orderId || '').trim();
-  const txRef = (
-    searchParams.get('tx_ref') ||
-    searchParams.get('txRef') ||
-    fallbackHandoff.tx_ref ||
-    ''
-  ).trim();
-  const railParam = (searchParams.get('rail') || fallbackHandoff.rail || '').trim().toLowerCase();
-  const providerParam = (
-    searchParams.get('provider') ||
-    fallbackHandoff.provider ||
-    ''
-  ).trim().toLowerCase();
+  const urlOrderId = (searchParams.get('orderId') || '').trim();
+  const urlTxRef = (searchParams.get('tx_ref') || searchParams.get('txRef') || '').trim();
+  const urlRail = (searchParams.get('rail') || '').trim().toLowerCase();
+  const urlProvider = (searchParams.get('provider') || '').trim().toLowerCase();
+
+  // Explicit URL params always take precedence over stale sessionStorage handoffs.
+  const orderId = urlOrderId || (urlTxRef ? '' : (fallbackHandoff.orderId || '').trim());
+  const txRef = urlTxRef || (urlOrderId ? '' : (fallbackHandoff.tx_ref || '').trim());
+  const railParam = urlRail || (fallbackHandoff.rail || '').trim().toLowerCase();
+  const providerParam = urlProvider || (fallbackHandoff.provider || '').trim().toLowerCase();
 
   // Automated gateway state
   const [statusData, setStatusData] = useState<PaymentStatusResponse | null>(null);
@@ -305,7 +302,7 @@ export default function PaymentContent() {
             timer = setTimeout(poll, 4000);
           }
         } else if (isAutomatedMode) {
-          setError((data as any)?.error || 'Could not load payment status');
+          setError((data as { error?: string })?.error || 'Could not load payment status');
         }
       } catch {
         if (!cancelled && isAutomatedMode) {
@@ -473,8 +470,8 @@ export default function PaymentContent() {
       setTransactionRef('');
       setNote('');
       await refreshManualData();
-    } catch (err: any) {
-      const msg = err?.message || 'Upload failed';
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Upload failed';
       setError(msg);
       toast.error(msg);
     } finally {
@@ -494,8 +491,8 @@ export default function PaymentContent() {
       setConfirmRemoveProof(false);
       toast.success('Proof removed. You can upload a new one.');
       await refreshManualData();
-    } catch (err: any) {
-      toast.error(err?.message || 'Could not remove proof');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Could not remove proof');
     } finally {
       setCancellingProof(false);
     }
@@ -513,18 +510,34 @@ export default function PaymentContent() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Retry failed');
       toast.success('Payment request sent to your phone.');
-    } catch (err: any) {
-      toast.error(err?.message || 'Could not retry payment');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Could not retry payment');
     } finally {
       setRetryingPayment(false);
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(text);
-    toast.success('Copied');
-    setTimeout(() => setCopied(null), 2000);
+  const copyToClipboard = async (text: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else if (typeof document !== 'undefined') {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'absolute';
+        textarea.style.left = '-9999px';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopied(text);
+      toast.success('Copied');
+      setTimeout(() => setCopied(null), 2000);
+    } catch {
+      toast.error('Could not copy automatically');
+    }
   };
 
   if (!queryKey) {
@@ -810,13 +823,14 @@ export default function PaymentContent() {
                   <span className="font-semibold flex items-center gap-1.5">
                     <CheckCircle size={16} /> Payment Proof Submitted
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => window.open(manualData.existing_proof!, '_blank')}
+                  <a
+                    href={manualData.existing_proof}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs underline"
                   >
                     <Eye size={13} /> View Proof
-                  </button>
+                  </a>
                 </div>
                 {manualData.existing_transaction_ref && (
                   <p className="text-xs">Ref: {manualData.existing_transaction_ref}</p>
