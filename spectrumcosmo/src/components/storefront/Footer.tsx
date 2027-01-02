@@ -19,6 +19,7 @@ import { useEffect, useState } from 'react';
 import { useTheme } from 'next-themes';
 import { useSettings } from './SettingsProvider';
 import { useAppMode } from '@/hooks/useAppMode';
+import CookieSettingsButton from '@/components/consent/CookieSettingsButton';
 
 type SocialLinks = {
   instagram: string;
@@ -324,6 +325,9 @@ export default function Footer() {
                   Privacy Policy
                 </Link>
               </li>
+              <li>
+                <CookieSettingsButton />
+              </li>
             </ul>
           </div>
 
@@ -372,7 +376,7 @@ export default function Footer() {
           <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] text-center sm:text-left">
             © {new Date().getFullYear()} {companyName}. {footerCopyright}
           </p>
-          <div className="flex gap-3 sm:gap-5 text-[10px] sm:text-xs">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-[10px] sm:text-xs">
             <Link href="/terms" className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition">
               Terms
             </Link>
@@ -382,6 +386,7 @@ export default function Footer() {
             <Link href="/shipping" className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition">
               Shipping
             </Link>
+            <CookieSettingsButton />
           </div>
           <p className="text-[10px] sm:text-xs text-[var(--foreground-muted)] italic text-center sm:text-left">
             &ldquo;Wear your excitement with pride&rdquo;
