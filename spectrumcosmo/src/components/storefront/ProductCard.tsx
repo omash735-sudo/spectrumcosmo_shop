@@ -2,31 +2,33 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { ShoppingCart, Heart, Star, Clock, Ban } from 'lucide-react';
+import { ShoppingCart, Heart, Clock, Ban } from 'lucide-react';
 import CurrencyPrice from '@/components/storefront/CurrencyPrice';
 import { useCart } from '@/components/storefront/CartProvider';
 import { useWishlist } from '@/components/storefront/WishlistProvider';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import StarRating from '@/components/ui/StarRating';
 import { saveLastCategory } from '@/lib/recentlyViewedUtils';
 import toast from 'react-hot-toast';
 import { useRouter } from 'next/navigation';
 
+export interface ProductCardProduct {
+  id: string;
+  name: string;
+  price: number;
+  compare_price?: number | null;
+  image_url?: string | null;
+  status?: string;
+  stock_quantity?: number;
+  category_name?: string | null;
+  category?: string | null;
+  description?: string | null;
+  avg_rating?: number;
+  review_count?: number;
+}
+
 interface ProductCardProps {
-  product: {
-    id: string;
-    name: string;
-    price: number;
-    compare_price?: number;
-    image_url: string;
-    status?: string;
-    stock_quantity?: number;
-    category_name?: string;
-    category?: string;
-    description?: string;
-    avg_rating?: number;
-    review_count?: number;
-  };
+  product: ProductCardProduct;
 }
 
 export default function ProductCard({ product }: ProductCardProps) {
@@ -41,56 +43,29 @@ function ProductCardInner({ product }: ProductCardProps) {
   const { addItem } = useCart();
   const { isInWishlist, toggleWishlist, loading: wishlistLoading } = useWishlist();
   const [localLoading, setLocalLoading] = useState(false);
-  const hasRatingFromList = typeof product.review_count === 'number';
-  const [fetchedRating, setFetchedRating] = useState({ avg: 0, count: 0 });
-  const avgRating = hasRatingFromList ? Number(product.avg_rating ?? 0) : fetchedRating.avg;
-  const reviewCount = hasRatingFromList ? Number(product.review_count) : fetchedRating.count;
   const [imageLoaded, setImageLoaded] = useState(false);
+
+  const avgRating = Number(product.avg_rating ?? 0);
+  const reviewCount = Number(product.review_count ?? 0);
 
   const isWishlisted = isInWishlist(product.id);
   const loading = wishlistLoading || localLoading;
 
-  const isOutOfStock = product.status === 'out_of_stock' || (product.stock_quantity ?? 0) === 0;
+  const isOutOfStock =
+    product.status === 'out_of_stock' || (product.stock_quantity ?? 0) === 0;
   const isComingSoon = product.status === 'coming_soon';
-  const hasDiscount = product.compare_price && product.compare_price > product.price;
+  const hasDiscount =
+    typeof product.compare_price === 'number' && product.compare_price > product.price;
 
-  let discountPercent = 0;
-  if (hasDiscount && product.compare_price) {
-    discountPercent = Math.round(
-      ((product.compare_price - product.price) / product.compare_price) * 100
-    );
-  }
+  const discountPercent =
+    hasDiscount && product.compare_price
+      ? Math.round(((product.compare_price - product.price) / product.compare_price) * 100)
+      : 0;
 
   const productName = product.name || 'Product';
   const productImage =
     product.image_url ||
     'https://images.unsplash.com/photo-1576566588028-4147f3842f27?w=600';
-  const categoryName = product.category_name || product.category || '';
-
-  useEffect(() => {
-    if (hasRatingFromList) return;
-    let cancelled = false;
-    const fetchRating = async () => {
-      try {
-        const res = await fetch(`\( {API_BASE}/api/reviews?product_id= \){product.id}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.length) {
-            const sum = data.reduce((s: number, r: any) => s + r.rating, 0);
-            if (!cancelled) {
-              setFetchedRating({ avg: sum / data.length, count: data.length });
-            }
-          }
-        }
-      } catch {
-        // silent
-      }
-    };
-    fetchRating();
-    return () => {
-      cancelled = true;
-    };
-  }, [product.id, API_BASE, hasRatingFromList]);
 
   const handleProductClick = () => {
     const categoryToSave = product.category_name || product.category;
@@ -105,7 +80,7 @@ function ProductCardInner({ product }: ProductCardProps) {
 
     let loggedIn = false;
     try {
-      const userRes = await fetch(`${API_BASE}/api/auth/me`);
+      const userRes = await fetch(`${API_BASE}/api/auth/me`, { cache: 'no-store' });
       const me = userRes.ok ? await userRes.json() : null;
       loggedIn = !!me?.user;
     } catch {
@@ -136,9 +111,11 @@ function ProductCardInner({ product }: ProductCardProps) {
     e.stopPropagation();
     addItem({
       id: String(product.id),
+      productId: String(product.id),
       name: productName,
       image_url: productImage,
-      priceUsd: priceMwk,
+      imageUrl: productImage,
+      priceMwk,
     });
     toast.success('Added to cart');
   };
@@ -148,9 +125,11 @@ function ProductCardInner({ product }: ProductCardProps) {
     e.stopPropagation();
     addItem({
       id: String(product.id),
+      productId: String(product.id),
       name: productName,
       image_url: productImage,
-      priceUsd: priceMwk,
+      imageUrl: productImage,
+      priceMwk,
     });
     router.push('/checkout');
   };
@@ -176,7 +155,6 @@ function ProductCardInner({ product }: ProductCardProps) {
 
   return (
     <div className="group relative bg-[var(--background-card)] rounded-2xl border border-[var(--border)] overflow-hidden transition-all duration-300 hover:border-[var(--primary)]/40 hover:shadow-lg hover:-translate-y-1">
-      {/* Image - taller fashion ratio */}
       <div className="relative aspect-[3/4] overflow-hidden bg-[var(--background-secondary)]">
         <Link href={`/product?id=${product.id}`} onClick={handleProductClick}>
           <div
@@ -193,19 +171,17 @@ function ProductCardInner({ product }: ProductCardProps) {
             className={`object-cover transition-transform duration-500 group-hover:scale-105 ${
               imageLoaded ? 'opacity-100' : 'opacity-0'
             }`}
-            onLoadingComplete={() => setImageLoaded(true)}
+            onLoad={() => setImageLoaded(true)}
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
           />
         </Link>
 
-        {/* Discount */}
         {hasDiscount && !isOutOfStock && !isComingSoon && (
           <div className="absolute top-3 left-3 z-10 bg-red-500 text-white text-[11px] font-anton font-bold px-2 py-1 rounded-full">
             -{discountPercent}%
           </div>
         )}
 
-        {/* Status */}
         {statusBadge && StatusIcon && (
           <div className="absolute top-3 left-3 z-10">
             <span
@@ -217,7 +193,6 @@ function ProductCardInner({ product }: ProductCardProps) {
           </div>
         )}
 
-        {/* Wishlist */}
         <button
           onClick={handleToggleWishlist}
           disabled={loading}
@@ -235,7 +210,6 @@ function ProductCardInner({ product }: ProductCardProps) {
         </button>
       </div>
 
-      {/* Content */}
       <div className="p-3 sm:p-4">
         <Link href={`/product?id=${product.id}`} onClick={handleProductClick}>
           <h3 className="font-kanit font-semibold text-[var(--foreground)] text-sm sm:text-[15px] line-clamp-2 leading-snug hover:text-[var(--primary)] transition-colors">
@@ -243,7 +217,6 @@ function ProductCardInner({ product }: ProductCardProps) {
           </h3>
         </Link>
 
-        {/* Rating - only show when there are reviews */}
         {reviewCount > 0 && (
           <div className="flex items-center gap-1.5 mt-1.5">
             <StarRating rating={avgRating} size={12} />
@@ -251,7 +224,6 @@ function ProductCardInner({ product }: ProductCardProps) {
           </div>
         )}
 
-        {/* Price - strongest hierarchy */}
         <div className="mt-2 flex items-baseline gap-2 flex-wrap">
           <span className="text-lg sm:text-xl font-anton font-bold text-[var(--foreground)]">
             <CurrencyPrice amountUsd={priceMwk} />
@@ -263,7 +235,6 @@ function ProductCardInner({ product }: ProductCardProps) {
           )}
         </div>
 
-        {/* Low stock */}
         {!isOutOfStock &&
           !isComingSoon &&
           (product.stock_quantity ?? 0) > 0 &&
@@ -273,7 +244,6 @@ function ProductCardInner({ product }: ProductCardProps) {
             </p>
           )}
 
-        {/* Actions */}
         <div className="mt-3 sm:mt-4">
           {!isOutOfStock && !isComingSoon ? (
             <div className="flex gap-2">
