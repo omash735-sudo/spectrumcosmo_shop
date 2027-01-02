@@ -126,6 +126,9 @@ export const metadata: Metadata = {
   formatDetection: {
     telephone: false,
   },
+  verification: {
+    google: 'c5PNYSm7peQZuexMZc_B6N3YAxWbEBFctbtpq-L2QEg',
+  },
   other: {
     'msapplication-TileColor': '#F97316',
     'msapplication-config': '/browserconfig.xml',
