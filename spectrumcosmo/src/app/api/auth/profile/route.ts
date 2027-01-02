@@ -1,10 +1,10 @@
-// app/api/auth/profile/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, queryOne, queryAsArray } from '@/lib/db';
 import { getVerifiedUser } from '@/lib/auth';
 import { sendMail } from '@/lib/mailer';
 
-// Types (unchanged)
+export const dynamic = 'force-dynamic';
+
 interface UserProfile {
   id: string;
   name: string;
@@ -25,21 +25,6 @@ interface UpdateProfileBody {
   phone?: string;
   newsletterSubscribed?: boolean;
   profileImage?: string;
-}
-
-async function ensureUsersTable(): Promise<void> {
-  const sql = getDb();
-  await sql`
-    CREATE TABLE IF NOT EXISTS users (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      phone TEXT,
-      password_hash TEXT NOT NULL,
-      profile_image TEXT,
-      created_at TIMESTAMP NOT NULL DEFAULT NOW()
-    )
-  `;
 }
 
 async function getRecentProducts(limit: number = 4): Promise<Product[]> {
@@ -88,7 +73,7 @@ async function sendWelcomeBackEmail(email: string, name: string | null, products
         <div style="text-align: center; margin: 30px 0 20px;">
           <a href="${appUrl}/products" 
              style="background: #F97316; color: white; padding: 10px 24px; border-radius: 40px; text-decoration: none; font-weight: bold;">
-            Shop new arrivals →
+            Shop new arrivals
           </a>
         </div>
         <p style="font-size: 12px; color: #888;">We'll only send you updates on products and offers. Unsubscribe anytime.</p>
@@ -99,7 +84,7 @@ async function sendWelcomeBackEmail(email: string, name: string | null, products
   `;
   await sendMail({
     to: email,
-    subject: 'We missed you! Here\'s what\'s new at SpectrumCosmo',
+    subject: "We missed you! Here's what's new at SpectrumCosmo",
     text: `Hi ${name || 'there'}, welcome back to our newsletter. Check out our latest products at ${appUrl}/products`,
     html,
   });
@@ -109,25 +94,26 @@ async function sendUnsubscribeEmail(email: string): Promise<void> {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.com';
   await sendMail({
     to: email,
-    subject: 'You\'ve unsubscribed from SpectrumCosmo newsletters',
+    subject: "You've unsubscribed from SpectrumCosmo newsletters",
     text: `We're sorry to see you go. If this was a mistake, you can resubscribe anytime from your account settings at ${appUrl}/account/settings.`,
   });
 }
 
 export async function PATCH(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   try {
-    await ensureUsersTable();
-    const body = await req.json() as UpdateProfileBody;
+    const body = (await req.json()) as UpdateProfileBody;
     const { name, phone, newsletterSubscribed, profileImage } = body;
-    
-    const sql = getDb();
 
-    // Build dynamic update using raw SQL with parameters (safe)
+    const sql = getDb() as any;
+
     const updates: string[] = [];
-    const params: any[] = [];
+    const params: unknown[] = [];
 
     if (name !== undefined) {
       updates.push(`name = $${params.length + 1}`);
@@ -145,22 +131,24 @@ export async function PATCH(req: NextRequest) {
     let updated: UserProfile | null = null;
 
     if (updates.length > 0) {
-      params.push(user.id);
+      updates.push('updated_at = NOW()');
+      params.push(userId);
       const query = `
-        UPDATE users 
+        UPDATE users
         SET ${updates.join(', ')}
-        WHERE id = $${params.length}
+        WHERE id = $${params.length}::uuid
         RETURNING id, name, email, phone, profile_image AS "profileImage"
       `;
-      // Execute raw query with parameters (Neon client accepts string + params)
-      const result = await sql(query, params);
-      // result should be an array of rows (Neon returns array)
-      updated = (result as any[])[0] || null;
+      const result = typeof sql.query === 'function'
+        ? await sql.query(query, params)
+        : await sql(query, params);
+      const rows = Array.isArray(result) ? result : result?.rows || [];
+      updated = (rows[0] as UserProfile) || null;
     } else {
       updated = await queryOne<UserProfile>`
         SELECT id, name, email, phone, profile_image AS "profileImage"
         FROM users
-        WHERE id = ${user.id}
+        WHERE id = ${userId}::uuid
       `;
     }
 
@@ -168,7 +156,6 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    // Handle newsletter subscription
     if (newsletterSubscribed !== undefined) {
       const normalizedEmail = updated.email.toLowerCase();
       const currentSub = await queryOne<{ is_subscribed: boolean }>`
@@ -179,7 +166,7 @@ export async function PATCH(req: NextRequest) {
 
       await sql`
         INSERT INTO newsletter_subscriptions (email, user_id, is_subscribed, subscribed_at)
-        VALUES (${normalizedEmail}, ${user.id}, ${newsletterSubscribed}, NOW())
+        VALUES (${normalizedEmail}, ${userId}::uuid, ${newsletterSubscribed}, NOW())
         ON CONFLICT (email) DO UPDATE SET
           user_id = EXCLUDED.user_id,
           is_subscribed = EXCLUDED.is_subscribed,
@@ -188,11 +175,11 @@ export async function PATCH(req: NextRequest) {
 
       if (newsletterSubscribed === true && !wasSubscribed) {
         const recentProducts = await getRecentProducts(4);
-        sendWelcomeBackEmail(updated.email, updated.name, recentProducts).catch(err => {
+        sendWelcomeBackEmail(updated.email, updated.name, recentProducts).catch((err) => {
           console.error('Welcome back email failed:', err);
         });
       } else if (newsletterSubscribed === false && wasSubscribed) {
-        sendUnsubscribeEmail(updated.email).catch(err => {
+        sendUnsubscribeEmail(updated.email).catch((err) => {
           console.error('Unsubscribe email failed:', err);
         });
       }
@@ -208,13 +195,16 @@ export async function PATCH(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const userId = String(user.id);
 
   try {
     const userData = await queryOne<UserProfile>`
       SELECT id, name, email, phone, profile_image AS "profileImage"
       FROM users
-      WHERE id = ${user.id}
+      WHERE id = ${userId}::uuid
     `;
     if (!userData) {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
