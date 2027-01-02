@@ -14,6 +14,8 @@ import {
   issueCaptchaChallenge,
 } from '@/lib/rate-limit-db';
 
+export const dynamic = 'force-dynamic';
+
 interface LoginRequest {
   email: string;
   password: string;
@@ -22,7 +24,7 @@ interface LoginRequest {
 }
 
 interface LoginUserRow {
-  id: string | number;
+  id: string;
   name: string;
   email: string;
   password_hash: string | null;
@@ -108,15 +110,15 @@ async function sendVerificationEmail(email: string, name: string, token: string)
   });
 }
 
-async function createEmailVerification(userId: string | number) {
+async function createEmailVerification(userId: string) {
   const sql = getDb();
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-  await sql`DELETE FROM email_verifications WHERE user_id = ${userId}`;
+  await sql`DELETE FROM email_verifications WHERE user_id = ${userId}::uuid`;
   await sql`
     INSERT INTO email_verifications (user_id, token, expires_at)
-    VALUES (${userId}, ${token}, ${expiresAt})
+    VALUES (${userId}::uuid, ${token}, ${expiresAt})
   `;
   return token;
 }
@@ -219,7 +221,7 @@ export async function POST(req: NextRequest) {
     stage = 'verification_check';
     if (!user.email_verified) {
       try {
-        const token = await createEmailVerification(user.id);
+        const token = await createEmailVerification(String(user.id));
         await sendVerificationEmail(user.email, user.name, token);
       } catch (emailError) {
         console.error('Failed to send verification email:', emailError);
@@ -263,7 +265,7 @@ export async function POST(req: NextRequest) {
       success: true,
       user: { id: user.id, name: user.name, email: user.email },
     });
-    setUserSessionCookie(response, token);
+    setUserSessionCookie(response, token, req);
     return response;
   } catch (err) {
     const anyErr = err as { code?: string; cause?: { code?: string }; message?: string };
