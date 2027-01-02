@@ -8,16 +8,29 @@ import {
   markAllNotificationsAsRead,
 } from '@/lib/notifications';
 
-export async function GET(req: NextRequest) {
+export const dynamic = 'force-dynamic';
+
+async function requireUserId(req: NextRequest) {
   const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  if (error || !user?.id) {
+    return {
+      userId: null,
+      error: error ?? NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+    };
+  }
+  return { userId: String(user.id), error: null };
+}
+
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireUserId(req);
+  if (error || !userId) return error!;
 
   const { searchParams } = new URL(req.url);
-  const limit = parseInt(searchParams.get('limit') || '20');
-  const offset = parseInt(searchParams.get('offset') || '0');
+  const limit = Math.min(Math.max(parseInt(searchParams.get('limit') || '20', 10) || 20, 1), 100);
+  const offset = Math.max(parseInt(searchParams.get('offset') || '0', 10) || 0, 0);
 
-  const userNotifications = await getUserNotifications(user.id, limit, offset);
-  const userUnreadCount = await getUnreadNotificationCount(user.id);
+  const userNotifications = await getUserNotifications(userId, limit, offset);
+  const userUnreadCount = await getUnreadNotificationCount(userId);
 
   const adminNotifications = await queryMany`
     SELECT 
@@ -31,7 +44,8 @@ export async function GET(req: NextRequest) {
       '/account/notifications' as action_url,
       'View Details' as action_label
     FROM admin_notifications n
-    LEFT JOIN notification_recipients r ON r.notification_id = n.id AND r.customer_id = ${user.id}::uuid
+    LEFT JOIN notification_recipients r
+      ON r.notification_id = n.id AND r.customer_id = ${userId}::uuid
     WHERE n.status = 'sent'
       AND (r.customer_id IS NOT NULL OR n.audience_type = 'all')
     ORDER BY COALESCE(n.sent_at, n.created_at) DESC
@@ -42,7 +56,7 @@ export async function GET(req: NextRequest) {
     SELECT COUNT(*) as count
     FROM notification_recipients r
     JOIN admin_notifications n ON n.id = r.notification_id
-    WHERE r.customer_id = ${user.id}::uuid
+    WHERE r.customer_id = ${userId}::uuid
       AND r.is_read = FALSE
       AND n.status = 'sent'
   `;
@@ -86,36 +100,36 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  const { userId, error } = await requireUserId(req);
+  if (error || !userId) return error!;
 
   const { notificationId, markAll } = await req.json();
 
   if (markAll) {
-    await markAllNotificationsAsRead(user.id);
+    await markAllNotificationsAsRead(userId);
     await queryMany`
       UPDATE notification_recipients
       SET is_read = TRUE, read_at = NOW()
-      WHERE customer_id = ${user.id}::uuid AND is_read = FALSE
+      WHERE customer_id = ${userId}::uuid AND is_read = FALSE
     `;
     return NextResponse.json({ success: true, markAll: true });
   }
 
   if (notificationId) {
     if (typeof notificationId === 'number' || !isNaN(Number(notificationId))) {
-      await markNotificationAsRead(Number(notificationId), user.id);
+      await markNotificationAsRead(Number(notificationId), userId);
     } else if (typeof notificationId === 'string' && notificationId.startsWith('admin_')) {
       const uuid = notificationId.replace('admin_', '');
       await queryMany`
         UPDATE notification_recipients
         SET is_read = TRUE, read_at = NOW()
-        WHERE notification_id = ${uuid}::uuid AND customer_id = ${user.id}::uuid
+        WHERE notification_id = ${uuid}::uuid AND customer_id = ${userId}::uuid
       `;
     } else {
       await queryMany`
         UPDATE notification_recipients
         SET is_read = TRUE, read_at = NOW()
-        WHERE notification_id = ${notificationId}::uuid AND customer_id = ${user.id}::uuid
+        WHERE notification_id = ${notificationId}::uuid AND customer_id = ${userId}::uuid
       `;
     }
     return NextResponse.json({ success: true });
@@ -125,11 +139,11 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const { user, error } = await getVerifiedUser(req);
-  if (error) return error;
+  const { userId, error } = await requireUserId(req);
+  if (error || !userId) return error!;
 
-  await queryMany`DELETE FROM user_notifications WHERE user_id = ${user.id}::uuid`;
-  await queryMany`DELETE FROM notification_recipients WHERE customer_id = ${user.id}::uuid`;
+  await queryMany`DELETE FROM user_notifications WHERE user_id = ${userId}::uuid`;
+  await queryMany`DELETE FROM notification_recipients WHERE customer_id = ${userId}::uuid`;
 
   return NextResponse.json({ success: true });
 }
