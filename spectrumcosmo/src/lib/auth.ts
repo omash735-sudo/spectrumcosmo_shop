@@ -46,7 +46,10 @@ export function signUserToken(payload: UserPayload): string {
 export function verifyUserToken(token: string): UserPayload | null {
   try {
     return jwt.verify(token, getJwtSecret()) as UserPayload;
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('JWT_SECRET')) {
+      console.error(err.message);
+    }
     return null;
   }
 }
@@ -57,19 +60,24 @@ export function getUserFromRequest(req: NextRequest): UserPayload | null {
   return verifyUserToken(token);
 }
 
-export async function getVerifiedUser(req: NextRequest): Promise<{ user: any; error: NextResponse | null }> {
+export async function getVerifiedUser(
+  req: NextRequest
+): Promise<{ user: { id: string; email: string; name: string } | null; error: NextResponse | null }> {
   const payload = getUserFromRequest(req);
-  if (!payload) {
+  if (!payload?.id) {
     return { user: null, error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
 
   const sql = getDb();
-  const rows = await sql`
-    SELECT id, email, full_name
+  const rows = (await sql`
+    SELECT id, email, name
     FROM users
     WHERE id = ${String(payload.id)}::uuid
+      AND (deleted_at IS NULL OR deleted_at > NOW())
+      AND account_status NOT IN ('frozen', 'banned')
     LIMIT 1
-  `;
+  `) as Array<{ id: string; email: string; name: string }>;
+
   const user = rows?.[0] || null;
   if (!user) {
     return { user: null, error: NextResponse.json({ error: 'User not found' }, { status: 404 }) };
@@ -77,19 +85,22 @@ export async function getVerifiedUser(req: NextRequest): Promise<{ user: any; er
   return { user, error: null };
 }
 
-export async function getVerifiedAdmin(req: NextRequest): Promise<{ admin: any; error: NextResponse | null }> {
+export async function getVerifiedAdmin(
+  req: NextRequest
+): Promise<{ admin: { id: string; username: string; role: string } | null; error: NextResponse | null }> {
   const payload = getAdminFromRequest(req);
-  if (!payload) {
+  if (!payload?.id) {
     return { admin: null, error: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
   }
 
   const sql = getDb();
-  const rows = await sql`
+  const rows = (await sql`
     SELECT id, username, role
     FROM admins
     WHERE id = ${String(payload.id)}::uuid
     LIMIT 1
-  `;
+  `) as Array<{ id: string; username: string; role: string }>;
+
   const admin = rows?.[0] || null;
   if (!admin) {
     return { admin: null, error: NextResponse.json({ error: 'Admin not found' }, { status: 401 }) };
