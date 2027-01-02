@@ -1,28 +1,21 @@
-// app/api/auth/me/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getVerifiedUser } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 
+function noStoreJson(payload: unknown, status = 200) {
+  const res = NextResponse.json(payload, { status });
+  res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.headers.set('Pragma', 'no-cache');
+  res.headers.set('Expires', '0');
+  res.headers.set('Surrogate-Control', 'no-store');
+  return res;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const { user: userToken, error: authError } = await getVerifiedUser(req);
-
-    if (authError) {
-      console.log('Auth error in /me:', authError);
-      const res = NextResponse.json({ user: null });
-      res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.headers.set('Pragma', 'no-cache');
-      res.headers.set('Expires', '0');
-      return res;
-    }
-
-    if (!userToken) {
-      console.log('No user token in /me');
-      const res = NextResponse.json({ user: null });
-      res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.headers.set('Pragma', 'no-cache');
-      res.headers.set('Expires', '0');
-      return res;
+    if (authError || !userToken) {
+      return noStoreJson({ user: null });
     }
 
     const sql = getDb();
@@ -38,27 +31,23 @@ export async function GET(req: NextRequest) {
         created_at
       FROM users
       WHERE id = ${userToken.id}
+        AND (deleted_at IS NULL OR deleted_at > NOW())
+        AND account_status NOT IN ('frozen', 'banned')
     `;
 
     if (!user) {
-      console.log('User not found in database:', userToken.id);
-      const res = NextResponse.json({ user: null });
-      res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.headers.set('Pragma', 'no-cache');
-      res.headers.set('Expires', '0');
-      return res;
+      return noStoreJson({ user: null });
     }
 
     const [subscription] = await sql`
-      SELECT status FROM subscribers
+      SELECT status
+      FROM subscribers
       WHERE email = ${user.email}
       ORDER BY created_at DESC
       LIMIT 1
     `;
 
-    const newsletter_subscribed = subscription?.status === 'confirmed';
-
-    const res = NextResponse.json({
+    return noStoreJson({
       user: {
         id: user.id,
         name: user.name,
@@ -67,23 +56,12 @@ export async function GET(req: NextRequest) {
         profileImage: user.profile_image,
         isAdmin: user.is_admin || false,
         accountStatus: user.account_status,
-        newsletter_subscribed: newsletter_subscribed || false,
+        newsletter_subscribed: subscription?.status === 'confirmed',
         createdAt: user.created_at,
       },
     });
-
-    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.headers.set('Pragma', 'no-cache');
-    res.headers.set('Expires', '0');
-    res.headers.set('Surrogate-Control', 'no-store');
-
-    return res;
   } catch (err) {
     console.error('Auth me error:', err);
-    const res = NextResponse.json({ user: null });
-    res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.headers.set('Pragma', 'no-cache');
-    res.headers.set('Expires', '0');
-    return res;
+    return noStoreJson({ user: null });
   }
 }
