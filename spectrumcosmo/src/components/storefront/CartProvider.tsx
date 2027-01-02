@@ -202,6 +202,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [isLoggedIn]);
 
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      try {
+        const parsed = event.newValue ? JSON.parse(event.newValue) : [];
+        const nextItems = Array.isArray(parsed) ? parsed.map(normalizeCartItem) : [];
+        setItems(nextItems);
+        lastSyncRef.current = Date.now();
+      } catch {
+        // Ignore malformed cross-tab payload
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
   const addItem = useCallback(
     (item: AddCartItemInput, qty = 1) => {
       const normalized = normalizeCartItem(item);
