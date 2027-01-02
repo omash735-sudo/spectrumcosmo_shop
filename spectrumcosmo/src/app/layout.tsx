@@ -1,5 +1,3 @@
-import '@/lib/fetch-patch';
-
 import type { Metadata, Viewport } from 'next';
 import { Suspense } from 'react';
 import { Toaster } from 'react-hot-toast';
@@ -11,7 +9,6 @@ import { CurrencyProvider } from '@/components/storefront/CurrencyProvider';
 import { CartProvider } from '@/components/storefront/CartProvider';
 import { UserProvider } from '@/components/storefront/UserProvider';
 import { WishlistProvider } from '@/components/storefront/WishlistProvider';
-import LoadingSpinner from '@/components/ui/LoadingSpinner';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { NotificationProvider } from '@/components/ui/CustomNotification';
 import TrackVisits from '@/components/TrackVisits';
@@ -23,19 +20,19 @@ import LayoutWrapper from '@/components/LayoutWrapper';
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
   themeColor: '#F97316',
 };
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://spectrumcosmo.shop'),
   title: {
-    default: 'SpectrumCosmo — Wear Your Excitement With Pride',
+    default: 'SpectrumCosmo — Anime Apparel & Merch in Malawi',
     template: '%s | SpectrumCosmo',
   },
   description:
-    'Custom apparel and anime merchandise. T-shirts, hoodies, pendants, bracelets — every piece tells your story.',
-  keywords: 'anime merchandise, custom apparel, anime t-shirts, hoodies, pendants, bracelets',
+    'Anime merchandise and custom apparel in Blantyre & Lilongwe, Malawi. Hoodies, tees, jerseys, and accessories with fast local delivery.',
+  keywords:
+    'anime merchandise Malawi, Blantyre anime store, Lilongwe anime hoodies, custom apparel, anime jerseys',
   authors: [{ name: 'SpectrumCosmo' }],
   robots: {
     index: true,
@@ -43,8 +40,9 @@ export const metadata: Metadata = {
     googleBot: { index: true, follow: true },
   },
   openGraph: {
-    title: 'SpectrumCosmo — Wear Your Excitement With Pride',
-    description: 'Custom apparel and anime merchandise handcrafted for those who live boldly.',
+    title: 'SpectrumCosmo — Anime Apparel & Merch in Malawi',
+    description:
+      'Anime merchandise and custom apparel for Blantyre & Lilongwe. Express checkout and guest order tracking.',
     siteName: 'SpectrumCosmo',
     type: 'website',
     locale: 'en_US',
@@ -59,8 +57,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'SpectrumCosmo — Wear Your Excitement With Pride',
-    description: 'Custom apparel and anime merchandise handcrafted for those who live boldly.',
+    title: 'SpectrumCosmo — Anime Apparel & Merch in Malawi',
+    description:
+      'Anime merchandise and custom apparel for Blantyre & Lilongwe. Express checkout and guest order tracking.',
     images: [
       'https://res.cloudinary.com/dfsvnaslv/image/upload/v1777984813/1002913280-removebg-preview_cwcz7u.png',
     ],
@@ -180,7 +179,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                         <TrackVisits />
                         <NativeStatusBar />
                         <AppModeWrapper>
-                          <Suspense fallback={<LoadingSpinner />}>
+                          <Suspense fallback={<div className="min-h-screen bg-[var(--background)]" />}>
                             <LayoutWrapper>{children}</LayoutWrapper>
                           </Suspense>
                         </AppModeWrapper>
@@ -188,14 +187,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                         <Toaster
                           position="top-right"
                           toastOptions={{
-                            duration: 4000,
+                            duration: 3500,
                             style: {
                               background: '#363636',
                               color: '#fff',
                               borderRadius: '12px',
                             },
                             success: {
-                              duration: 3000,
+                              duration: 2500,
                               iconTheme: { primary: '#22C55E', secondary: '#fff' },
                             },
                             error: {
