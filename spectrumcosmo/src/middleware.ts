@@ -39,7 +39,7 @@ export function middleware(request: NextRequest) {
     }
   }
 
-  if (pathname.startsWith('/account')) {
+  if (pathname.startsWith('/account') && !pathname.startsWith('/account/tracking')) {
     if (!userToken) {
       return NextResponse.redirect(new URL('/auth/login', request.url));
     }
