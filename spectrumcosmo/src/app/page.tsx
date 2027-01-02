@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, CheckCircle2, Search, ShieldCheck, Smartphone, Truck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, MessageCircle, Search, Smartphone, Truck } from 'lucide-react';
 import ProductCard from '@/components/storefront/ProductCard';
 
 interface HomeProduct {
@@ -36,8 +36,8 @@ export default function HomePage() {
     const loadHomeData = async () => {
       try {
         const [productsRes, categoriesRes] = await Promise.all([
-          fetch(`${API_BASE}/api/products?featured=true&limit=8`, { cache: 'no-store' }),
-          fetch(`${API_BASE}/api/categories`, { cache: 'no-store' }),
+          fetch(`${API_BASE}/api/products?featured=true&limit=8`),
+          fetch(`${API_BASE}/api/categories`),
         ]);
 
         if (productsRes.ok) {
@@ -72,19 +72,18 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-[var(--background)]">
-      {/* Hero: value prop, search, primary CTA, payment rail summary */}
+      {/* Compact Hero */}
       <section className="border-b border-[var(--border)] bg-[var(--background-card)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 grid lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-7 space-y-5">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
+          <div className="max-w-2xl space-y-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-[var(--primary)]">
-              SpectrumCosmo · Blantyre &amp; Nationwide
+              Spectrum Cosmo · Blantyre &amp; Lilongwe
             </p>
-            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-[var(--foreground)]">
-              Shop verified essentials with checkout built for Malawi.
+            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[var(--foreground)]">
+              Anime hoodies, tees &amp; collectibles delivered across Malawi.
             </h1>
-            <p className="text-sm sm:text-base text-[var(--foreground-muted)] max-w-xl">
-              Pay instantly with PayChangu or OneKhusa, or submit manual proof of payment and
-              track verification through delivery.
+            <p className="text-sm sm:text-base text-[var(--foreground-muted)]">
+              Prices in MWK. Fast guest checkout with PayChangu, OneKhusa, or manual proof of payment.
             </p>
 
             <form onSubmit={handleSearchSubmit} className="flex gap-2 max-w-lg">
@@ -97,62 +96,57 @@ export default function HomePage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search skincare, accessories, bundles..."
+                  placeholder="Search hoodies, figures, Naruto, Gojo..."
                   className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-[var(--border)] bg-[var(--background)] text-sm text-[var(--foreground)]"
                 />
               </div>
               <button
                 type="submit"
-                className="min-h-[44px] px-5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-sm font-semibold transition"
+                className="min-h-[44px] px-4 sm:px-5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-sm font-semibold transition"
               >
                 Search
               </button>
             </form>
 
-            <div className="flex flex-wrap gap-3 pt-1">
+            <div className="flex flex-wrap gap-2.5 pt-1">
               <Link
                 href="/products"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-neutral-900 px-6 py-3 text-sm font-semibold text-white transition hover:opacity-90"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
               >
-                Shop All Products <ArrowRight size={16} />
+                Shop All Gear <ArrowRight size={15} />
               </Link>
               <Link
-                href="/account/orders"
-                className="inline-flex min-h-[44px] items-center rounded-xl border border-[var(--border)] px-5 py-3 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
+                href="/account/tracking"
+                className="inline-flex min-h-[42px] items-center rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
               >
-                Track Orders
+                Track Order
               </Link>
+              <a
+                href="https://wa.me/265893160202"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-semibold text-[var(--foreground)] hover:bg-[var(--background-secondary)] transition"
+              >
+                <MessageCircle size={15} className="text-emerald-600" />
+                WhatsApp
+              </a>
             </div>
           </div>
 
-          <div className="lg:col-span-5 grid grid-cols-1 gap-3">
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] p-4 flex items-start gap-3">
-              <Smartphone className="text-[var(--primary)] shrink-0 mt-0.5" size={18} />
-              <div>
-                <p className="text-sm font-semibold">Instant &amp; Manual Rails</p>
-                <p className="text-xs text-[var(--foreground-muted)]">
-                  PayChangu redirects, OneKhusa TAN prompts, or bank/mobile receipts.
-                </p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] p-4 flex items-start gap-3">
-              <Truck className="text-[var(--primary)] shrink-0 mt-0.5" size={18} />
-              <div>
-                <p className="text-sm font-semibold">Delivery &amp; Quotes</p>
-                <p className="text-xs text-[var(--foreground-muted)]">
-                  Standard courier rates or custom delivery quotes right in checkout.
-                </p>
-              </div>
-            </div>
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] p-4 flex items-start gap-3">
-              <ShieldCheck className="text-[var(--primary)] shrink-0 mt-0.5" size={18} />
-              <div>
-                <p className="text-sm font-semibold">Variant-Accurate Cart</p>
-                <p className="text-xs text-[var(--foreground-muted)]">
-                  Sizes, colors, pricing, and stock stay synced across tabs.
-                </p>
-              </div>
-            </div>
+          {/* Compact 3-pill strip instead of tall stacked cards */}
+          <div className="mt-5 pt-4 border-t border-[var(--border)] flex flex-wrap gap-x-6 gap-y-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <Smartphone size={14} className="text-[var(--primary)]" />
+              PayChangu &amp; OneKhusa
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Truck size={14} className="text-[var(--primary)]" />
+              Blantyre, Lilongwe &amp; Nationwide
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 size={14} className="text-emerald-600" />
+              No account required to order
+            </span>
           </div>
         </div>
       </section>
@@ -160,12 +154,12 @@ export default function HomePage() {
       {/* Horizontal category strip */}
       {categories.length > 0 && (
         <section className="border-b border-[var(--border)] bg-[var(--background)]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center gap-2 overflow-x-auto">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3.5 flex items-center gap-2 overflow-x-auto">
             <Link
               href="/products"
               className="shrink-0 rounded-full bg-[var(--primary)] px-4 py-1.5 text-xs sm:text-sm font-medium text-white"
             >
-              All Categories
+              All Gear
             </Link>
             {categories.map((cat) => (
               <Link
@@ -181,35 +175,35 @@ export default function HomePage() {
       )}
 
       {/* Featured products shelf */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-6">
+      <section className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-5">
         <div className="flex items-end justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-bold text-[var(--foreground)]">Best Sellers</h2>
-            <p className="text-sm text-[var(--foreground-muted)]">
-              Pick a product to view variants or add directly to your cart.
+            <h2 className="text-xl sm:text-2xl font-bold text-[var(--foreground)]">Best Sellers</h2>
+            <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">
+              In stock and ready for dispatch.
             </p>
           </div>
           <Link
             href="/products"
-            className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--primary)] hover:underline"
+            className="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[var(--primary)] hover:underline"
           >
-            Browse catalog <ArrowRight size={15} />
+            View all <ArrowRight size={14} />
           </Link>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
             {Array.from({ length: 4 }).map((_, idx) => (
               <div
                 key={idx}
-                className="h-72 rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] animate-pulse"
+                className="h-64 rounded-xl border border-[var(--border)] bg-[var(--background-secondary)] animate-pulse"
               />
             ))}
           </div>
         ) : featured.length === 0 ? (
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--background-card)] p-8 text-center space-y-3">
             <p className="text-sm text-[var(--foreground-muted)]">
-              Featured items are loading. View the full catalog to place an order.
+              Browse the full catalog to see what&apos;s in stock.
             </p>
             <Link
               href="/products"
@@ -219,7 +213,7 @@ export default function HomePage() {
             </Link>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-5">
             {featured.map((product) => (
               <ProductCard key={product.id} product={product as any} />
             ))}
@@ -227,20 +221,20 @@ export default function HomePage() {
         )}
       </section>
 
-      {/* Bottom trust strip */}
+      {/* Buyer-friendly trust strip */}
       <section className="border-t border-[var(--border)] bg-[var(--background-card)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs sm:text-sm text-[var(--foreground-muted)]">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
-            <span>Inline confirmations everywhere — no browser popups</span>
+            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <span>30-second Express Checkout in MWK</span>
           </div>
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
-            <span>Multi-currency display with checkout totals in MWK</span>
+            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <span>Track any order with your SPC code</span>
           </div>
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
-            <span>Direct handoff to /checkout/payment for both rails</span>
+            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <span>Direct WhatsApp help: 089 316 0202</span>
           </div>
         </div>
       </section>
