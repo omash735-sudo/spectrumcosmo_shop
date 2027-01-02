@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, ShoppingCart, Loader2, CheckCircle } from 'lucide-react';
 import { useCart } from '@/components/storefront/CartProvider';
 
@@ -17,6 +17,9 @@ interface AddToCartButtonProps {
   onSuccess?: () => void;
 }
 
+const BASE_BTN_CLASSES =
+  'inline-flex min-h-[44px] touch-manipulation items-center justify-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-[background-color,box-shadow,transform] duration-200 select-none';
+
 export default function AddToCartButton({
   productId,
   productName,
@@ -32,12 +35,20 @@ export default function AddToCartButton({
   const { addItem } = useCart();
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleAddToCart = async () => {
-    if (disabled) return;
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    };
+  }, []);
+
+  const handleAddToCart = () => {
+    if (disabled || loading) return;
 
     setLoading(true);
     try {
+      const safeQty = Math.max(1, Math.floor(quantity));
       const cartItemId = variantId ? `${productId}__${variantId}` : productId;
 
       addItem(
@@ -48,14 +59,15 @@ export default function AddToCartButton({
           name: productName,
           image_url: imageUrl,
           priceUsd,
-        } as any,
-        quantity
+        },
+        safeQty
       );
 
       setSuccess(true);
-      if (onSuccess) onSuccess();
+      onSuccess?.();
 
-      setTimeout(() => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = setTimeout(() => {
         setSuccess(false);
       }, 2000);
     } catch (err) {
@@ -70,7 +82,8 @@ export default function AddToCartButton({
       <button
         type="button"
         disabled
-        className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 rounded-lg sm:rounded-xl font-semibold text-xs sm:text-sm bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 cursor-not-allowed ${className}`}
+        aria-disabled="true"
+        className={`${BASE_BTN_CLASSES} bg-[var(--background-secondary)] text-[var(--foreground-muted)] border border-[var(--border)] cursor-not-allowed ${className}`}
       >
         Out of Stock
       </button>
@@ -82,9 +95,10 @@ export default function AddToCartButton({
       <button
         type="button"
         disabled
-        className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 rounded-lg sm:rounded-xl font-semibold text-xs sm:text-sm bg-green-500 text-white ${className}`}
+        aria-live="polite"
+        className={`${BASE_BTN_CLASSES} bg-emerald-600 text-white shadow-sm ${className}`}
       >
-        <CheckCircle size={14} className="sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
+        <CheckCircle size={16} className="shrink-0" />
         <span>Added to Cart</span>
       </button>
     );
@@ -95,22 +109,17 @@ export default function AddToCartButton({
       type="button"
       onClick={handleAddToCart}
       disabled={loading}
-      className={`flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 md:px-6 py-2 sm:py-2.5 md:py-3 rounded-lg sm:rounded-xl font-semibold text-xs sm:text-sm bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white transition-all duration-200 shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+      aria-busy={loading}
+      className={`${BASE_BTN_CLASSES} bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 active:scale-[0.98] text-white shadow-md hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
     >
       {loading ? (
-        <Loader2 size={14} className="animate-spin sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
+        <Loader2 size={16} className="animate-spin shrink-0" />
       ) : showIcon ? (
-        <ShoppingCart size={14} className="sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
+        <ShoppingCart size={16} className="shrink-0" />
       ) : (
-        <Plus size={14} className="sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
+        <Plus size={16} className="shrink-0" />
       )}
-      {loading ? (
-        <span>Adding...</span>
-      ) : showIcon ? (
-        <span>Add to Cart</span>
-      ) : (
-        <span>Add</span>
-      )}
+      <span>{loading ? 'Adding…' : showIcon ? 'Add to Cart' : 'Add'}</span>
     </button>
   );
 }
