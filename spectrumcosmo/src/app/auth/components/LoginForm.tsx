@@ -3,12 +3,9 @@
 import { useState, useRef } from 'react';
 import { motion } from 'framer-motion';
 import Link from 'next/link';
-import { Eye, EyeOff, Loader2, ArrowLeft, Mail, Lock } from 'lucide-react';
+import { Eye, EyeOff, Loader2, ArrowLeft, Lock } from 'lucide-react';
 import CaptchaModal from '@/components/ui/CaptchaModal';
 
-// In the installed app there is no server inside the app, so a relative
-// "/api/..." URL points at the app itself. AuthPage already uses this base for
-// check-email; the login form must use the same one.
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || '';
 
 interface LoginFormProps {
@@ -46,15 +43,25 @@ export default function LoginForm({
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ email: email.trim(), password }),
       });
 
-      const data = await res.json();
+      let data: {
+        error?: string;
+        requiresCaptcha?: boolean;
+        needsVerification?: boolean;
+        email?: string;
+      } = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
 
       if (res.status === 428 && data.requiresCaptcha) {
         setShowCaptcha(true);
         setPendingCredentials({ email: email.trim(), password });
-        setLoading(false);
         return;
       }
 
@@ -62,13 +69,11 @@ export default function LoginForm({
         setNeedsVerification(true);
         setUnverifiedEmail(data.email || email);
         onError(data.error || 'Please verify your email before logging in.');
-        setLoading(false);
         return;
       }
 
       if (!res.ok) {
         onError(data.error || 'Invalid credentials');
-        setLoading(false);
         return;
       }
 
@@ -76,7 +81,7 @@ export default function LoginForm({
     } catch {
       onError('Something went wrong. Try again.');
     } finally {
-      if (!needsVerification) setLoading(false);
+      setLoading(false);
     }
   };
 
@@ -85,6 +90,7 @@ export default function LoginForm({
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           email: pendingCredentials.email,
           password: pendingCredentials.password,
@@ -93,7 +99,12 @@ export default function LoginForm({
         }),
       });
 
-      const data = await res.json();
+      let data: { error?: string } = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
 
       if (!res.ok) {
         onError(data.error || 'Verification failed');
@@ -127,17 +138,20 @@ export default function LoginForm({
       const res = await fetch(`${API_BASE}/api/auth/resend-verification`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ email: emailToSend }),
       });
 
-      const data = await res.json();
+      let data: { error?: string } = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
 
       if (res.ok) {
-        onError('');
         setNeedsVerification(false);
-        setTimeout(() => {
-          onError('');
-        }, 100);
+        onError('Verification email sent. Check your inbox or spam folder.');
       } else {
         onError(data.error || 'Failed to send verification email');
       }
@@ -177,8 +191,6 @@ export default function LoginForm({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Lets password managers (and Android autofill) tie the password
-              to this account. Not shown, not focusable. */}
           <input
             type="email"
             name="email"
@@ -190,17 +202,21 @@ export default function LoginForm({
             className="sr-only"
           />
           <div>
-            <label htmlFor="login-password" className={`block text-sm font-medium mb-1.5 ${
-              isDark ? 'text-gray-300' : 'text-gray-700'
-            }`}>
+            <label
+              htmlFor="login-password"
+              className={`block text-sm font-medium mb-1.5 ${
+                isDark ? 'text-gray-300' : 'text-gray-700'
+              }`}
+            >
               Password
             </label>
-            {/* No scale-up on focus: on a 320-360px screen it pushed the field
-                past the edge of the card. The orange ring is the focus cue. */}
             <div className="relative">
-              <Lock size={18} className={`absolute left-3 top-1/2 -translate-y-1/2 ${
-                isDark ? 'text-gray-500' : 'text-gray-400'
-              }`} />
+              <Lock
+                size={18}
+                className={`absolute left-3 top-1/2 -translate-y-1/2 ${
+                  isDark ? 'text-gray-500' : 'text-gray-400'
+                }`}
+              />
               <input
                 id="login-password"
                 name="password"
@@ -209,7 +225,7 @@ export default function LoginForm({
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Enter your password"
                 value={password}
-                onChange={e => setPassword(e.target.value)}
+                onChange={(e) => setPassword(e.target.value)}
                 onFocus={() => setFocusedField('password')}
                 onBlur={() => setFocusedField(null)}
                 className={`w-full pl-10 pr-14 py-3 min-h-[48px] text-base rounded-xl border transition-colors focus:outline-none ${
