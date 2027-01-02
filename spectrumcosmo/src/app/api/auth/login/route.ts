@@ -133,11 +133,8 @@ export async function POST(req: NextRequest) {
   try {
     stage = 'env_check';
     if (!process.env.JWT_SECRET) {
-      console.error('Missing JWT_SECRET');
-      return NextResponse.json(
-        { error: 'Server auth configuration error', code: 'MISSING_JWT_SECRET', stage },
-        { status: 500 }
-      );
+      console.error('Login error:', { stage, code: 'MISSING_JWT_SECRET' });
+      return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
     }
 
     stage = 'ip_block_check';
@@ -273,18 +270,11 @@ export async function POST(req: NextRequest) {
     const mapped = classifyError(err);
     console.error('Login error:', {
       stage,
-      code: anyErr?.code || anyErr?.cause?.code,
+      code: mapped.code,
+      pgCode: anyErr?.code || anyErr?.cause?.code,
       message: anyErr?.message,
     });
-    return NextResponse.json(
-      {
-        error: mapped.message,
-        code: mapped.code,
-        stage,
-        ...(process.env.NODE_ENV !== 'production' ? { detail: anyErr?.message } : {}),
-      },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -295,10 +285,12 @@ export async function GET() {
   } catch (err) {
     const anyErr = err as { code?: string; message?: string };
     const mapped = classifyError(err);
-    console.error('Login CAPTCHA GET error:', { code: anyErr?.code, message: anyErr?.message });
-    return NextResponse.json(
-      { error: mapped.message, code: mapped.code, stage: 'captcha_issue' },
-      { status: 500 }
-    );
+    console.error('Login CAPTCHA GET error:', {
+      stage: 'captcha_issue',
+      code: mapped.code,
+      pgCode: anyErr?.code,
+      message: anyErr?.message,
+    });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
