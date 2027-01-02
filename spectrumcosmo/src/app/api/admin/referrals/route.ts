@@ -1,4 +1,3 @@
-// app/api/admin/referrals/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminFromCookies } from '@/lib/auth';
 import { getDb } from '@/lib/db';
@@ -15,7 +14,7 @@ function getRewardDiscount(totalReferrals: number): number {
 }
 
 function generateRewardCode(userId: string, discount: number): string {
-  const shortId = userId.substring(0, 6);
+  const shortId = String(userId).replace(/-/g, '').substring(0, 6).toUpperCase();
   return `REWARD${discount}-${shortId}`;
 }
 
@@ -29,7 +28,7 @@ export async function GET() {
     const sql = getDb();
 
     const eligibleUsers = await sql`
-      SELECT 
+      SELECT
         ur.user_id,
         u.name,
         u.email,
@@ -69,8 +68,9 @@ export async function POST(req: NextRequest) {
 
     if (action === 'approve_reward') {
       const [referrer] = await sql`
-        SELECT total_referrals, eligible_reward, reward_approved 
-        FROM user_referrals WHERE user_id = ${userId}
+        SELECT total_referrals, eligible_reward, reward_approved
+        FROM user_referrals
+        WHERE user_id::text = ${String(userId)}
       `;
 
       if (!referrer) {
@@ -85,29 +85,47 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Reward already approved' }, { status: 400 });
       }
 
-      const discount = getRewardDiscount(referrer.total_referrals);
-      const rewardCode = generateRewardCode(userId, discount);
+      const discount = getRewardDiscount(Number(referrer.total_referrals || 0));
+      if (discount <= 0) {
+        return NextResponse.json({ error: 'Referral count below reward threshold' }, { status: 400 });
+      }
 
-      // Create promo code for reward
+      const rewardCode = generateRewardCode(String(userId), discount);
       const expiresAt = new Date();
       expiresAt.setMonth(expiresAt.getMonth() + 3);
 
       const [promoCode] = await sql`
-        INSERT INTO promo_codes (code, discount_type, discount_value, min_order_amount, expires_at)
-        VALUES (${rewardCode}, 'percentage', ${discount}, 0, ${expiresAt})
+        INSERT INTO promo_codes (
+          code,
+          discount_type,
+          discount_value,
+          min_order_amount,
+          max_uses,
+          per_user_limit,
+          is_active,
+          expires_at
+        )
+        VALUES (
+          ${rewardCode},
+          'percentage',
+          ${discount},
+          0,
+          1,
+          1,
+          true,
+          ${expiresAt}
+        )
         RETURNING id
       `;
 
-      // Update user referral record
       await sql`
-        UPDATE user_referrals 
+        UPDATE user_referrals
         SET reward_approved = true, reward_code_id = ${promoCode.id}
-        WHERE user_id = ${userId}
+        WHERE user_id::text = ${String(userId)}
       `;
 
-      // Get user email
       const [user] = await sql`
-        SELECT email FROM users WHERE id = ${userId}
+        SELECT email FROM users WHERE id::text = ${String(userId)}
       `;
 
       if (user?.email) {
@@ -122,9 +140,9 @@ export async function POST(req: NextRequest) {
 
     if (action === 'reject_reward') {
       await sql`
-        UPDATE user_referrals 
+        UPDATE user_referrals
         SET eligible_reward = false
-        WHERE user_id = ${userId}
+        WHERE user_id::text = ${String(userId)}
       `;
 
       return NextResponse.json({ success: true, message: 'Reward rejected' });
