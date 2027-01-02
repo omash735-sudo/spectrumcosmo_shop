@@ -113,7 +113,9 @@ export default function Footer() {
         const err = await res.json().catch(() => null);
         setSubStatus({
           type: 'error',
-          msg: err?.error || (res.status === 409 ? 'This email is already subscribed!' : 'Subscription failed'),
+          msg:
+            err?.error ||
+            (res.status === 409 ? 'This email is already subscribed!' : 'Subscription failed'),
         });
       }
     } catch {
@@ -154,7 +156,7 @@ export default function Footer() {
   const footerCopyright = settings?.footer_copyright || 'All rights reserved.';
 
   return (
-    <footer className="bg-[var(--background-secondary)] text-[var(--foreground)] mt-20 border-t border-[var(--border)]">
+    <footer className="bg-[var(--background-secondary)] text-[var(--foreground)] mt-20 border-t border-[var(--border)] font-sans">
       <div className="border-b border-[var(--border)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-8 sm:py-10 md:py-12">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4 sm:gap-6">
@@ -245,19 +247,19 @@ export default function Footer() {
                     href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className={`w-8 h-8 sm:w-9 sm:h-9 bg-[var(--background)] rounded-full flex items-center justify-center transition-all hover:scale-110 text-[var(--foreground-muted)] hover:text-white ${social.color}`}
+                    className={`w-9 h-9 bg-[var(--background)] rounded-full flex items-center justify-center transition-all hover:scale-110 text-[var(--foreground-muted)] hover:text-white ${social.color}`}
                     aria-label={social.key}
                   >
-                    <Icon size={14} className="sm:w-4 sm:h-4" />
+                    <Icon size={15} />
                   </a>
                 );
               })}
               <a
                 href={`mailto:${companyEmail}`}
-                className="w-8 h-8 sm:w-9 sm:h-9 bg-[var(--background)] rounded-full flex items-center justify-center transition-all hover:scale-110 text-[var(--foreground-muted)] hover:text-white hover:bg-[var(--primary)]"
+                className="w-9 h-9 bg-[var(--background)] rounded-full flex items-center justify-center transition-all hover:scale-110 text-[var(--foreground-muted)] hover:text-white hover:bg-[var(--primary)]"
                 aria-label="Email"
               >
-                <Mail size={14} className="sm:w-4 sm:h-4" />
+                <Mail size={15} />
               </a>
             </div>
           </div>
@@ -287,15 +289,15 @@ export default function Footer() {
             <ul className="space-y-1.5 sm:space-y-2">
               <li>
                 <Link
-                  href="/shipping"
+                  href="/size-guide"
                   className="text-xs sm:text-sm text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
                 >
-                  Shipping Info
+                  Size Guide
                 </Link>
               </li>
               <li>
                 <Link
-                  href="/returns"
+                  href="/returns-and-exchanges"
                   className="text-xs sm:text-sm text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
                 >
                   Returns &amp; Exchanges
@@ -303,10 +305,10 @@ export default function Footer() {
               </li>
               <li>
                 <Link
-                  href="/size-guide"
+                  href="/shipping-information"
                   className="text-xs sm:text-sm text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
                 >
-                  Size Guide
+                  Shipping Information
                 </Link>
               </li>
               <li>
@@ -337,19 +339,25 @@ export default function Footer() {
             </h3>
             <ul className="space-y-1.5 sm:space-y-2 mb-3 sm:mb-4">
               <li className="flex items-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
-                <Mail size={14} className="text-[var(--primary)] flex-shrink-0 mt-0.5" />
+                <Mail size={14} className="text-neutral-950 dark:text-white flex-shrink-0 mt-0.5" />
                 <a href={`mailto:${companyEmail}`} className="hover:text-[var(--primary)] transition">
                   {companyEmail}
                 </a>
               </li>
               <li className="flex items-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
-                <Smartphone size={14} className="text-[var(--primary)] flex-shrink-0 mt-0.5" />
+                <Smartphone
+                  size={14}
+                  className="text-neutral-950 dark:text-white flex-shrink-0 mt-0.5"
+                />
                 <a href={`tel:${companyPhone}`} className="hover:text-[var(--primary)] transition">
                   {companyPhone}
                 </a>
               </li>
               <li className="flex items-start gap-2 text-xs sm:text-sm text-[var(--foreground-muted)]">
-                <MapPin size={14} className="text-[var(--primary)] flex-shrink-0 mt-0.5" />
+                <MapPin
+                  size={14}
+                  className="text-neutral-950 dark:text-white flex-shrink-0 mt-0.5"
+                />
                 <span>{companyAddress}</span>
               </li>
             </ul>
@@ -361,7 +369,7 @@ export default function Footer() {
                     key={idx}
                     className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 bg-[var(--background)] rounded-lg border border-[var(--border)]"
                   >
-                    <Icon size={12} className="sm:w-3.5 sm:h-3.5 text-[var(--foreground-muted)]" />
+                    <Icon size={14} className="text-neutral-950 dark:text-white shrink-0" />
                     <span className="text-[10px] sm:text-xs text-[var(--foreground-muted)]">
                       {payment.name}
                     </span>
@@ -377,13 +385,22 @@ export default function Footer() {
             © {new Date().getFullYear()} {companyName}. {footerCopyright}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-[10px] sm:text-xs">
-            <Link href="/terms" className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition">
+            <Link
+              href="/terms"
+              className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
+            >
               Terms
             </Link>
-            <Link href="/privacy" className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition">
+            <Link
+              href="/privacy"
+              className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
+            >
               Privacy
             </Link>
-            <Link href="/shipping" className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition">
+            <Link
+              href="/shipping-information"
+              className="text-[var(--foreground-muted)] hover:text-[var(--primary)] transition"
+            >
               Shipping
             </Link>
             <CookieSettingsButton />
