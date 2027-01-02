@@ -3,7 +3,15 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, CheckCircle2, MessageCircle, Search, Smartphone, Truck } from 'lucide-react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  MessageCircle,
+  Search,
+  Smartphone,
+  Sparkles,
+  Truck,
+} from 'lucide-react';
 import ProductCard, { type ProductCardProduct } from '@/components/storefront/ProductCard';
 import CategoriesStrip, { type CategoryStripItem } from '@/components/storefront/CategoriesStrip';
 
@@ -24,13 +32,13 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     const loadHomeData = async () => {
       try {
         const [productsRes, categoriesRes] = await Promise.all([
-          fetch(`${API_BASE}/api/products?featured=true&limit=8`),
-          fetch(`${API_BASE}/api/categories`),
+          fetch(`${API_BASE}/api/products?featured=true&limit=8`, { signal: controller.signal }),
+          fetch(`${API_BASE}/api/categories`, { signal: controller.signal }),
         ]);
 
         if (productsRes.ok) {
@@ -40,7 +48,7 @@ export default function HomePage() {
             : Array.isArray(pData)
             ? pData
             : [];
-          if (!cancelled) setFeatured(list.slice(0, 8));
+          if (!controller.signal.aborted) setFeatured(list.slice(0, 8));
         }
 
         if (categoriesRes.ok) {
@@ -50,21 +58,21 @@ export default function HomePage() {
             : Array.isArray(cData)
             ? cData
             : [];
-          if (!cancelled) {
+          if (!controller.signal.aborted) {
             setCategories(cats.filter((c) => c && c.is_active !== false));
           }
         }
       } catch (err) {
-        console.error('Failed to load homepage data:', err);
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          console.error('Failed to load homepage data:', err);
+        }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     void loadHomeData();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [API_BASE]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -73,8 +81,12 @@ export default function HomePage() {
     router.push(trimmed ? `/products?q=${encodeURIComponent(trimmed)}` : '/products');
   };
 
+  const customOrderHref = searchQuery.trim()
+    ? `/custom-orders?q=${encodeURIComponent(searchQuery.trim())}`
+    : '/custom-orders';
+
   return (
-    <div className="min-h-screen bg-[var(--background)] font-sans">
+    <div className="min-h-screen bg-[var(--background)]">
       {/* Compact Hero */}
       <section className="border-b border-[var(--border)] bg-[var(--background-card)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
@@ -202,6 +214,32 @@ export default function HomePage() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* Compact reverse-shopping discovery banner */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pb-8 sm:pb-10">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--background-card)] px-4 py-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center shrink-0">
+              <Sparkles size={18} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm sm:text-base font-semibold text-[var(--foreground)]">
+                Can&apos;t find what you&apos;re looking for?
+              </p>
+              <p className="text-xs sm:text-sm text-[var(--foreground-muted)]">
+                Send a reference, colorway, or anime piece for Blantyre &amp; Lilongwe sourcing.
+              </p>
+            </div>
+          </div>
+
+          <Link
+            href={customOrderHref}
+            className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] px-4 py-2 text-sm font-semibold text-white transition"
+          >
+            Request a Custom Order <ArrowRight size={15} />
+          </Link>
+        </div>
       </section>
 
       {/* Buyer-friendly trust strip */}
